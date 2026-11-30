@@ -1,0 +1,22 @@
+{
+  "name": "tailoring-workshop-management",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Styles by Gathoni — Tailoring Workshop Management System (Electron Desktop, Mobile PWA, Node/Express Backend)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev --workspace=@workshop/backend",
+    "dev:desktop": "npm run dev --workspace=@workshop/desktop",
+    "dev:mobile": "npm run dev --workspace=@workshop/mobile",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=18.19.0",
+    "npm": ">=9.0.0"
+  }
+}

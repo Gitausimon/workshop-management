@@ -1,0 +1,11 @@
+{
+  "name": "@workshop/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "echo 'Mobile PWA dev not yet configured'",
+    "build": "echo 'Mobile PWA build not yet configured'",
+    "test": "echo 'Mobile PWA tests not yet configured'"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@workshop/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "echo 'Shared build not yet configured'",
+    "test": "echo 'Shared tests not yet configured'"
+  }
+}

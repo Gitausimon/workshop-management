@@ -1,0 +1,10 @@
+{
+  "name": "@workshop/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "echo 'Desktop dev not yet configured'",
+    "build": "echo 'Desktop build not yet configured'",
+    "test": "echo 'Desktop tests not yet configured'"
+  }
+}
