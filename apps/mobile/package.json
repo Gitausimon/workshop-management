@@ -4,8 +4,22 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "echo 'Mobile PWA dev not yet configured'",
-    "build": "echo 'Mobile PWA build not yet configured'",
-    "test": "echo 'Mobile PWA tests not yet configured'"
+    "dev": "vite --port 5173",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --port 5173"
+  },
+  "dependencies": {
+    "@workshop/api-client": "*",
+    "@workshop/shared": "*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "socket.io-client": "^4.8.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
   }
 }

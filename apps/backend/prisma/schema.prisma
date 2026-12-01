@@ -1,0 +1,359 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. Identity, RBAC & Audit
+// ============================================================================
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  identifier   String   @unique // email or phone
+  passwordHash String   @map("password_hash")
+  active       Boolean  @default(true)
+  tokenVersion Int      @default(1) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  roles               UserRole[]
+  permissionOverrides UserPermissionOverride[] @relation("UserOverrides")
+  grantedOverrides    UserPermissionOverride[] @relation("GrantedByUser")
+  createdCustomers    Customer[]               @relation("CustomerCreatedBy")
+  createdOrders       Order[]                  @relation("OrderCreatedBy")
+  assignedTasks       Task[]                   @relation("TaskAssignedTo")
+  taskEvents          TaskEvent[]
+  qualityChecks       QualityCheck[]
+  assignedDeliveries  Delivery[]               @relation("DeliveryAssignedTo")
+  deliveryEvents      DeliveryEvent[]
+  recordedPayments    Payment[]
+  activityLogs        ActivityLog[]
+
+  @@map("users")
+}
+
+model Role {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @unique
+  description  String?
+  isSystemRole Boolean  @default(false) @map("is_system_role")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(uuid()) @db.Uuid
+  key         String  @unique
+  description String?
+
+  roles         RolePermission[]
+  userOverrides UserPermissionOverride[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model UserPermissionOverride {
+  userId       String   @map("user_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  effect       String   // 'grant' | 'deny'
+  grantedById  String   @map("granted_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user       User       @relation("UserOverrides", fields: [userId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  grantedBy  User       @relation("GrantedByUser", fields: [grantedById], references: [id])
+
+  @@id([userId, permissionId])
+  @@map("user_permission_overrides")
+}
+
+model ActivityLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entityType, entityId])
+  @@map("activity_logs")
+}
+
+// ============================================================================
+// 2. Customers & Measurements
+// ============================================================================
+
+model Customer {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  phone       String
+  notes       String?
+  version     Int      @default(1)
+  createdById String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  createdBy           User                 @relation("CustomerCreatedBy", fields: [createdById], references: [id])
+  measurementProfiles MeasurementProfile[]
+  orders              Order[]
+
+  @@index([phone])
+  @@map("customers")
+}
+
+model MeasurementProfile {
+  id           String   @id @default(uuid()) @db.Uuid
+  customerId   String   @map("customer_id") @db.Uuid
+  garmentType  String   @map("garment_type")
+  units        String   @default("cm")
+  measurements Json
+  version      Int      @default(1)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, garmentType])
+  @@map("measurement_profiles")
+}
+
+// ============================================================================
+// 3. Orders, Garments & Production
+// ============================================================================
+
+model Order {
+  id               String   @id @default(uuid()) @db.Uuid
+  customerId       String   @map("customer_id") @db.Uuid
+  createdById      String   @map("created_by") @db.Uuid
+  status           String   @default("ACTIVE") // ACTIVE | COMPLETED | CANCELLED
+  customerDeadline DateTime @map("customer_deadline")
+  totalAmount      Decimal  @map("total_amount") @db.Decimal(12, 2)
+  notes            String?
+  version          Int      @default(1)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  customer  Customer  @relation(fields: [customerId], references: [id])
+  createdBy User      @relation("OrderCreatedBy", fields: [createdById], references: [id])
+  garments  Garment[]
+  payments  Payment[]
+
+  @@index([customerId])
+  @@index([customerDeadline])
+  @@map("orders")
+}
+
+model Garment {
+  id                String   @id @default(uuid()) @db.Uuid
+  orderId           String   @map("order_id") @db.Uuid
+  garmentType       String   @map("garment_type")
+  quantity          Int      @default(1)
+  designNotes       String?  @map("design_notes")
+  productionStatus  String   @default("PENDING") @map("production_status") // PENDING | IN_PROGRESS | COMPLETED | REWORK
+  qualityStatus     String   @default("PENDING") @map("quality_status") // PENDING | PASSED | FAILED
+  fulfilmentMethod  String   @default("DELIVERY") @map("fulfilment_method") // COLLECTION | DELIVERY
+  fulfilmentStatus  String   @default("NOT_READY") @map("fulfilment_status") // NOT_READY | READY | DISPATCHED | COMPLETED
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  order               Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  measurementSnapshot MeasurementSnapshot?
+  tasks               Task[]
+  qualityChecks       QualityCheck[]
+  deliveryItems       DeliveryItem[]
+
+  @@index([orderId])
+  @@map("garments")
+}
+
+model MeasurementSnapshot {
+  id                   String   @id @default(uuid()) @db.Uuid
+  garmentId            String   @unique @map("garment_id") @db.Uuid
+  units                String   @default("cm")
+  measurements         Json
+  sourceProfileVersion Int?     @map("source_profile_version")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  garment Garment @relation(fields: [garmentId], references: [id], onDelete: Cascade)
+
+  @@map("measurement_snapshots")
+}
+
+model Task {
+  id               String    @id @default(uuid()) @db.Uuid
+  garmentId        String    @map("garment_id") @db.Uuid
+  assignedToId     String?   @map("assigned_to") @db.Uuid
+  title            String
+  status           String    @default("TODO") // TODO | IN_PROGRESS | PAUSED | PROBLEM | COMPLETED
+  internalDeadline DateTime? @map("internal_deadline")
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  garment    Garment     @relation(fields: [garmentId], references: [id], onDelete: Cascade)
+  assignedTo User?       @relation("TaskAssignedTo", fields: [assignedToId], references: [id])
+  events     TaskEvent[]
+
+  @@index([garmentId])
+  @@index([assignedToId])
+  @@map("tasks")
+}
+
+model TaskEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  taskId    String   @map("task_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  eventType String   @map("event_type")
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([taskId])
+  @@map("task_events")
+}
+
+// ============================================================================
+// 4. Quality Control & Deliveries
+// ============================================================================
+
+model QualityCheck {
+  id          String   @id @default(uuid()) @db.Uuid
+  garmentId   String   @map("garment_id") @db.Uuid
+  checkedById String   @map("checked_by") @db.Uuid
+  result      String   // PASSED | FAILED
+  notes       String?
+  checkedAt   DateTime @default(now()) @map("checked_at")
+
+  garment   Garment @relation(fields: [garmentId], references: [id], onDelete: Cascade)
+  checkedBy User    @relation(fields: [checkedById], references: [id])
+
+  @@index([garmentId])
+  @@map("quality_checks")
+}
+
+model Delivery {
+  id                    String    @id @default(uuid()) @db.Uuid
+  assignedToId          String    @map("assigned_to") @db.Uuid
+  status                String    @default("ASSIGNED") // ASSIGNED | COLLECTED | OUT_FOR_DELIVERY | DELIVERED | FAILED
+  scheduledAt           DateTime? @map("scheduled_at")
+  customerNameSnapshot  String    @map("customer_name_snapshot")
+  customerPhoneSnapshot String    @map("customer_phone_snapshot")
+  deliveryAddress       String    @map("delivery_address")
+  deliveryNotes         String?   @map("delivery_notes")
+  recipientName         String?   @map("recipient_name")
+  collectedAt           DateTime? @map("collected_at")
+  deliveredAt           DateTime? @map("delivered_at")
+  version               Int       @default(1)
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  assignedTo User            @relation("DeliveryAssignedTo", fields: [assignedToId], references: [id])
+  items      DeliveryItem[]
+  events     DeliveryEvent[]
+
+  @@index([assignedToId])
+  @@map("deliveries")
+}
+
+model DeliveryItem {
+  id         String @id @default(uuid()) @db.Uuid
+  deliveryId String @map("delivery_id") @db.Uuid
+  garmentId  String @map("garment_id") @db.Uuid
+  quantity   Int    @default(1)
+  itemStatus String @default("ASSIGNED") @map("item_status")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  garment  Garment  @relation(fields: [garmentId], references: [id])
+
+  @@index([deliveryId])
+  @@index([garmentId])
+  @@map("delivery_items")
+}
+
+model DeliveryEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  deliveryId String   @map("delivery_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  eventType  String   @map("event_type")
+  notes      String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@index([deliveryId])
+  @@map("delivery_events")
+}
+
+// ============================================================================
+// 5. Payments (Append-Only) & Desktop Offline Sync
+// ============================================================================
+
+model Payment {
+  id           String   @id @default(uuid()) @db.Uuid
+  orderId      String   @map("order_id") @db.Uuid
+  amount       Decimal  @db.Decimal(12, 2)
+  method       String   // CASH | MPESA | BANK_TRANSFER | ADJUSTMENT
+  reference    String?
+  paidAt       DateTime @default(now()) @map("paid_at")
+  recordedById String   @map("recorded_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  order      Order @relation(fields: [orderId], references: [id])
+  recordedBy User  @relation(fields: [recordedById], references: [id])
+
+  @@index([orderId])
+  @@map("payments")
+}
+
+model SyncOperation {
+  id          String   @id @default(uuid()) @db.Uuid
+  deviceId    String   @map("device_id")
+  operationId String   @unique @map("operation_id") @db.Uuid
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id") @db.Uuid
+  status      String   // ACCEPTED | CONFLICT | REJECTED
+  errorMessage String? @map("error_message")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([deviceId])
+  @@map("sync_operations")
+}
+

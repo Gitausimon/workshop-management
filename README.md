@@ -40,3 +40,4 @@ A connected system for managing a tailoring workshop: customers, measurements, o
    ```bash
    npm install
    ```
+
