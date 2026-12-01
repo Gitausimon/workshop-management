@@ -209,6 +209,25 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
       .get(`/api/v1/orders/${orderId}/payments`)
       .set('Authorization', `Bearer ${deliveryToken}`);
     expect(payRes.status).toBe(403);
+
+    const repRes = await request(app)
+      .get('/api/v1/reports/summary')
+      .set('Authorization', `Bearer ${deliveryToken}`);
+    expect(repRes.status).toBe(403);
+  });
+
+  it('12. Calendar & Reports summary return accurate workshop data for Admin', async () => {
+    const calRes = await request(app)
+      .get('/api/v1/calendar')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(calRes.status).toBe(200);
+    expect(Array.isArray(calRes.body.events)).toBe(true);
+
+    const repRes = await request(app)
+      .get('/api/v1/reports/summary')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(repRes.status).toBe(200);
+    expect(repRes.body.summary.totalOrders).toBeGreaterThanOrEqual(1);
   });
 
   it('11. Desktop offline sync push is idempotent and avoids duplicates', async () => {

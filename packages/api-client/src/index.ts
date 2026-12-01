@@ -95,6 +95,21 @@ export function createApiClient(config: ApiClientConfig) {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
+    collectGarmentAtWorkshop: (garmentId: string) =>
+      request<{ garment: unknown }>(`/garments/${garmentId}/collect`, { method: 'POST' }),
+    getReportsSummary: () =>
+      request<{
+        summary: {
+          totalOrders: number;
+          activeOrders: number;
+          overdueOrders: number;
+          completedGarments: number;
+          totalOrderValue: number;
+          totalCollected: number;
+          outstandingBalance: number;
+          workerCompletions: Array<{ workerId: string; workerName: string; completedTasks: number }>;
+        };
+      }>('/reports/summary'),
     listAllDeliveries: () => request<{ deliveries: unknown[] }>('/deliveries'),
     listAssignedDeliveries: () => request<{ deliveries: unknown[] }>('/deliveries/assigned'),
     createDelivery: (payload: unknown) =>

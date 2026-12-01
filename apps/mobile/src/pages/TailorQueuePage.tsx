@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
 import { api } from '../services/api.js';
 
 interface TaskItem {
@@ -25,19 +26,41 @@ interface TaskItem {
   };
 }
 
+interface CustomerOption {
+  id: string;
+  name: string;
+  phone: string;
+}
+
 export function TailorQueuePage() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [mineOnly, setMineOnly] = useState(false);
+  const [showNewOrder, setShowNewOrder] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Worker quick order creation
+  const [customerId, setCustomerId] = useState('');
+  const [garmentType, setGarmentType] = useState('');
+  const [deadline, setDeadline] = useState(() =>
+    new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10)
+  );
+  const [price, setPrice] = useState('5000');
+  const [notes, setNotes] = useState('');
 
   async function loadTasks() {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.listTasks(mineOnly);
-      setTasks(res.tasks as TaskItem[]);
+      const [tRes, cRes] = await Promise.all([api.listTasks(mineOnly), api.listCustomers()]);
+      setTasks(tRes.tasks as TaskItem[]);
+      const loadedCust = cRes.customers as CustomerOption[];
+      setCustomers(loadedCust);
+      if (!customerId && loadedCust.length > 0) {
+        setCustomerId(loadedCust[0].id);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load production queue');
     } finally {
@@ -47,6 +70,19 @@ export function TailorQueuePage() {
 
   useEffect(() => {
     void loadTasks();
+  }, [mineOnly]);
+
+  // Live updates via Socket.IO
+  useEffect(() => {
+    const socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
+    const refresh = () => void loadTasks();
+    socket.on('order:created', refresh);
+    socket.on('task:created', refresh);
+    socket.on('task:updated', refresh);
+    socket.on('quality:checked', refresh);
+    return () => {
+      socket.disconnect();
+    };
   }, [mineOnly]);
 
   async function updateStatus(taskId: string, status: 'IN_PROGRESS' | 'PAUSED' | 'COMPLETED') {
@@ -61,25 +97,93 @@ export function TailorQueuePage() {
     }
   }
 
+  async function handleCreateOrder(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!customerId) {
+      setError('Please select a customer.');
+      return;
+    }
+    try {
+      await api.createOrder({
+        customerId,
+        customerDeadline: new Date(`${deadline}T17:00:00Z`).toISOString(),
+        totalAmount: Number(price) || 0,
+        garments: [
+          {
+            garmentType: garmentType.trim(),
+            quantity: 1,
+            designNotes: notes.trim() || undefined,
+            fulfilmentMethod: 'DELIVERY',
+            measurementSnapshot: { units: 'cm', measurements: {} },
+          },
+        ],
+      });
+      setGarmentType('');
+      setNotes('');
+      setShowNewOrder(false);
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create order');
+    }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2 style={{ fontSize: '1.3rem' }}>Production Queue</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <h2 style={{ fontSize: '1.3rem' }}>Tailor Queue</h2>
         <div style={{ display: 'flex', gap: 8 }}>
           <button
             className={!mineOnly ? 'btn-primary' : 'btn-secondary'}
             onClick={() => setMineOnly(false)}
           >
-            Shared Queue
+            All Jobs
           </button>
           <button
             className={mineOnly ? 'btn-primary' : 'btn-secondary'}
             onClick={() => setMineOnly(true)}
           >
-            My Tasks
+            My Jobs
+          </button>
+          <button className="btn-dark" onClick={() => setShowNewOrder((v) => !v)}>
+            {showNewOrder ? 'Close' : '+ New Order'}
           </button>
         </div>
       </div>
+
+      {showNewOrder && (
+        <form className="surface-card" onSubmit={handleCreateOrder} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontWeight: 700 }}>Add New Clothes Order</div>
+          <div>
+            <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>Customer</label>
+            <select className="input-field" value={customerId} onChange={(e) => setCustomerId(e.target.value)} required>
+              <option value="">Choose customer...</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>{c.name} ({c.phone})</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>Clothing Name</label>
+            <input className="input-field" placeholder="e.g. Official Suit" value={garmentType} onChange={(e) => setGarmentType(e.target.value)} required />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>Due Date</label>
+              <input className="input-field" type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} required />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>Price (KES)</label>
+              <input className="input-field" type="number" value={price} onChange={(e) => setPrice(e.target.value)} required />
+            </div>
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>Notes (Optional)</label>
+            <input className="input-field" placeholder="Fabric or style details" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
+          <button className="btn-primary" type="submit">Save Order to Queue</button>
+        </form>
+      )}
 
       {error && (
         <div className="surface-card" style={{ borderColor: 'var(--error)', color: 'var(--error)' }}>
@@ -88,10 +192,10 @@ export function TailorQueuePage() {
       )}
 
       {loading ? (
-        <div className="surface-card">Loading production tasks...</div>
+        <div className="surface-card">Loading workshop jobs...</div>
       ) : tasks.length === 0 ? (
         <div className="surface-card" style={{ color: 'var(--on-surface-variant)' }}>
-          No production tasks in this view.
+          No jobs in this view.
         </div>
       ) : (
         tasks.map((task) => {
@@ -107,7 +211,7 @@ export function TailorQueuePage() {
                   </div>
                 </div>
                 <span className={`status-badge ${isDone ? 'done' : task.status === 'IN_PROGRESS' ? 'active' : ''}`}>
-                  {task.status.replace('_', ' ')}
+                  {task.status === 'TODO' ? 'Waiting' : task.status === 'IN_PROGRESS' ? 'Sewing' : 'Finished'}
                 </span>
               </div>
 
@@ -117,7 +221,7 @@ export function TailorQueuePage() {
                 </div>
               )}
 
-              {task.garment.measurementSnapshot && (
+              {task.garment.measurementSnapshot && Object.keys(task.garment.measurementSnapshot.measurements).length > 0 && (
                 <div style={{ fontSize: '0.85rem', color: 'var(--on-surface-variant)' }}>
                   <strong>Measurements ({task.garment.measurementSnapshot.units}):</strong>{' '}
                   {Object.entries(task.garment.measurementSnapshot.measurements)
@@ -135,7 +239,7 @@ export function TailorQueuePage() {
                       disabled={busyId === task.id}
                       onClick={() => updateStatus(task.id, 'IN_PROGRESS')}
                     >
-                      Start Work
+                      Start Sewing
                     </button>
                   )}
                   <button
@@ -144,7 +248,7 @@ export function TailorQueuePage() {
                     disabled={busyId === task.id}
                     onClick={() => updateStatus(task.id, 'COMPLETED')}
                   >
-                    Mark Complete
+                    Mark Finished
                   </button>
                 </div>
               )}
@@ -155,4 +259,3 @@ export function TailorQueuePage() {
     </div>
   );
 }
-

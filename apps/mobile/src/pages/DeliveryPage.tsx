@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
 import { api } from '../services/api.js';
 
 interface AssignedDelivery {
@@ -39,6 +40,13 @@ export function DeliveryPage() {
 
   useEffect(() => {
     void loadDeliveries();
+    const socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
+    const refresh = () => void loadDeliveries();
+    socket.on('delivery:assigned', refresh);
+    socket.on('delivery:completed', refresh);
+    return () => {
+      socket.disconnect();
+    };
   }, []);
 
   async function handleAction(id: string, action: 'collect' | 'start' | 'complete') {

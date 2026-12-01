@@ -67,3 +67,40 @@ qualityRouter.post(
   }
 );
 
+// Mark an approved garment as collected at the workshop by the customer
+qualityRouter.post(
+  '/garments/:id/collect',
+  requirePermission(PERMISSIONS.DELIVERIES_MANAGE),
+  async (req, res) => {
+    const garmentId = paramStr(req.params.id);
+    const garment = await prisma.garment.findUnique({ where: { id: garmentId } });
+    if (!garment) {
+      res.status(404).json({ error: 'Garment not found' });
+      return;
+    }
+    if (garment.qualityStatus !== 'PASSED') {
+      res.status(400).json({ error: 'Garment must pass quality check before customer pickup' });
+      return;
+    }
+
+    const updated = await prisma.garment.update({
+      where: { id: garmentId },
+      data: {
+        fulfilmentMethod: 'COLLECTION',
+        fulfilmentStatus: 'COMPLETED',
+        version: { increment: 1 },
+      },
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'GARMENT_COLLECTED_AT_WORKSHOP',
+      entityType: 'garment',
+      entityId: garmentId,
+    });
+
+    emitWorkshopEvent('garment:collected', { garmentId });
+    res.json({ garment: updated });
+  }
+);
+

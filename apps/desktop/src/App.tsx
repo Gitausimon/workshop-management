@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
 import { api, getStoredToken, setStoredToken } from './services/api.js';
 
-type Tab = 'orders' | 'deliveries' | 'payments' | 'calendar' | 'customers' | 'staff';
+type Tab = 'orders' | 'deliveries' | 'payments' | 'calendar' | 'customers' | 'staff' | 'reports';
 
 interface UserDto {
   id: string;
@@ -119,6 +120,16 @@ export function App() {
   const [roles, setRoles] = useState<RoleDto[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryDto[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEventDto[]>([]);
+  const [reportSummary, setReportSummary] = useState<{
+    totalOrders: number;
+    activeOrders: number;
+    overdueOrders: number;
+    completedGarments: number;
+    totalOrderValue: number;
+    totalCollected: number;
+    outstandingBalance: number;
+    workerCompletions: Array<{ workerId: string; workerName: string; completedTasks: number }>;
+  } | null>(null);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
 
   // Customer form
@@ -196,13 +207,14 @@ export function App() {
       const from = new Date(year, month - 1, 1).toISOString();
       const to = new Date(year, month, 0, 23, 59, 59).toISOString();
 
-      const [oRes, cRes, uRes, rRes, calRes, delRes] = await Promise.all([
+      const [oRes, cRes, uRes, rRes, calRes, delRes, repRes] = await Promise.all([
         api.listOrders(),
         api.listCustomers(),
         api.listUsers(),
         api.listRoles(),
         api.getCalendar(from, to),
         api.listAllDeliveries(),
+        api.getReportsSummary(),
       ]);
       const loadedOrders = oRes.orders as OrderDto[];
       const loadedCustomers = cRes.customers as CustomerDto[];
@@ -214,6 +226,7 @@ export function App() {
       setRoles(loadedRoles);
       setCalendarEvents(calRes.events as CalendarEventDto[]);
       setDeliveries(delRes.deliveries as DeliveryDto[]);
+      setReportSummary(repRes.summary);
 
       if (!orderCustomerId && loadedCustomers.length > 0) {
         setOrderCustomerId(loadedCustomers[0].id);
@@ -248,6 +261,22 @@ export function App() {
   useEffect(() => {
     void refreshAll();
   }, [user, calendarMonth]);
+
+  useEffect(() => {
+    if (!user) return;
+    const socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
+    const refresh = () => void refreshAll();
+    socket.on('order:created', refresh);
+    socket.on('task:created', refresh);
+    socket.on('task:updated', refresh);
+    socket.on('quality:checked', refresh);
+    socket.on('delivery:assigned', refresh);
+    socket.on('delivery:completed', refresh);
+    socket.on('garment:collected', refresh);
+    return () => {
+      socket.disconnect();
+    };
+  }, [user]);
 
   function showSuccess(msg: string) {
     setSuccessMsg(msg);
@@ -470,6 +499,18 @@ export function App() {
     await refreshAll();
   }
 
+  async function handleFailQuality(garmentId: string) {
+    await api.submitQualityCheck(garmentId, { result: 'FAILED', notes: 'Needs fixing' });
+    showSuccess('Sent back to tailors for fixing.');
+    await refreshAll();
+  }
+
+  async function handleCustomerPickup(garmentId: string) {
+    await api.collectGarmentAtWorkshop(garmentId);
+    showSuccess('Marked as picked up by the customer at the shop.');
+    await refreshAll();
+  }
+
   if (!user) {
     return (
       <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
@@ -549,6 +590,9 @@ export function App() {
           </button>
           <button className={`nav-item ${tab === 'staff' ? 'active' : ''}`} onClick={() => setTab('staff')}>
             Workers & Access
+          </button>
+          <button className={`nav-item ${tab === 'reports' ? 'active' : ''}`} onClick={() => setTab('reports')}>
+            Summary & Reports
           </button>
         </nav>
 
@@ -795,13 +839,27 @@ export function App() {
                       <td>{o.garments.map((g) => friendlyStatus(g.qualityStatus)).join(', ')}</td>
                       <td>{new Date(o.customerDeadline).toLocaleDateString()}</td>
                       <td>
-                        {o.garments
-                          .filter((g) => g.productionStatus === 'COMPLETED' && g.qualityStatus === 'PENDING')
-                          .map((g) => (
-                            <button key={g.id} className="btn-primary" onClick={() => handlePassQuality(g.id)}>
-                              Approve Clothes
-                            </button>
-                          ))}
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {o.garments
+                            .filter((g) => g.productionStatus === 'COMPLETED' && g.qualityStatus === 'PENDING')
+                            .map((g) => (
+                              <div key={g.id} style={{ display: 'flex', gap: 6 }}>
+                                <button className="btn-primary" onClick={() => handlePassQuality(g.id)}>
+                                  Approve Clothes
+                                </button>
+                                <button className="btn-secondary" onClick={() => handleFailQuality(g.id)}>
+                                  Needs Fixing
+                                </button>
+                              </div>
+                            ))}
+                          {o.garments
+                            .filter((g) => g.qualityStatus === 'PASSED' && g.fulfilmentStatus === 'READY')
+                            .map((g) => (
+                              <button key={g.id} className="btn-secondary" onClick={() => handleCustomerPickup(g.id)}>
+                                Customer Picked Up
+                              </button>
+                            ))}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1245,6 +1303,75 @@ export function App() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </>
+        )}
+        {tab === 'reports' && reportSummary && (
+          <>
+            <div className="summary-grid">
+              <div className="summary-box">
+                <div className="summary-box-label">Total Orders</div>
+                <div className="summary-box-value">{reportSummary.totalOrders}</div>
+              </div>
+              <div className="summary-box">
+                <div className="summary-box-label">Late Orders</div>
+                <div
+                  className="summary-box-value"
+                  style={{ color: reportSummary.overdueOrders > 0 ? 'var(--error)' : 'var(--success)' }}
+                >
+                  {reportSummary.overdueOrders}
+                </div>
+              </div>
+              <div className="summary-box">
+                <div className="summary-box-label">Finished Clothes</div>
+                <div className="summary-box-value">{reportSummary.completedGarments}</div>
+              </div>
+            </div>
+
+            <div className="summary-grid">
+              <div className="summary-box">
+                <div className="summary-box-label">Total Value of Orders</div>
+                <div className="summary-box-value">KES {reportSummary.totalOrderValue.toLocaleString()}</div>
+              </div>
+              <div className="summary-box">
+                <div className="summary-box-label">Money Collected</div>
+                <div className="summary-box-value" style={{ color: 'var(--success)' }}>
+                  KES {reportSummary.totalCollected.toLocaleString()}
+                </div>
+              </div>
+              <div className="summary-box">
+                <div className="summary-box-label">Money Still Owed</div>
+                <div
+                  className="summary-box-value"
+                  style={{ color: reportSummary.outstandingBalance > 0 ? 'var(--error)' : 'var(--success)' }}
+                >
+                  KES {reportSummary.outstandingBalance.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <h3 style={{ fontSize: '1.15rem', marginBottom: 12 }}>Jobs Finished by Each Worker</h3>
+              {reportSummary.workerCompletions.length === 0 ? (
+                <p className="field-hint">No worker-assigned jobs have been finished yet.</p>
+              ) : (
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Worker</th>
+                      <th>Finished Jobs</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportSummary.workerCompletions.map((w) => (
+                      <tr key={w.workerId}>
+                        <td>{w.workerName}</td>
+                        <td style={{ fontWeight: 700 }}>{w.completedTasks}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </>
         )}

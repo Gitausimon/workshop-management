@@ -10,6 +10,7 @@ import { qualityRouter } from './routes/quality.js';
 import { deliveriesRouter } from './routes/deliveries.js';
 import { syncRouter } from './routes/sync.js';
 import { calendarRouter } from './routes/calendar.js';
+import { reportsRouter } from './routes/reports.js';
 
 export function createApp() {
   const app = express();
@@ -35,6 +36,7 @@ export function createApp() {
   app.use('/api/v1/deliveries', deliveriesRouter);
   app.use('/api/v1/sync', syncRouter);
   app.use('/api/v1/calendar', calendarRouter);
+  app.use('/api/v1/reports', reportsRouter);
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error('Unhandled error:', err);
