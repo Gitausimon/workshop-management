@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import {
   PERMISSIONS,
+  createGarmentInputSchema,
   createOrderSchema,
   createPaymentSchema,
+  updateOrderSchema,
 } from '@workshop/shared';
 import { prisma } from '../utils/prisma.js';
 import { paramStr } from '../utils/params.js';
@@ -11,6 +13,7 @@ import { recordAuditLog } from '../utils/audit.js';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { emitWorkshopEvent } from '../sockets/index.js';
+import { notifyUsersWithPermission } from '../services/notifications.js';
 
 export const ordersRouter = Router();
 ordersRouter.use(requireAuth);
@@ -19,27 +22,30 @@ ordersRouter.get('/', requirePermission(PERMISSIONS.ORDERS_READ), async (req, re
   const canViewPayments = req.authUser!.permissions.has(PERMISSIONS.PAYMENTS_READ);
 
   const orders = await prisma.order.findMany({
-    select: {
-      id: true,
-      customerId: true,
-      status: true,
-      customerDeadline: true,
-      notes: true,
-      createdAt: true,
-      totalAmount: canViewPayments,
-      customer: { select: { id: true, name: true, phone: true } },
-      garments: {
-        select: {
-          id: true,
-          garmentType: true,
-          quantity: true,
-          productionStatus: true,
-          qualityStatus: true,
-          fulfilmentMethod: true,
-          fulfilmentStatus: true,
+      select: {
+        id: true,
+        customerId: true,
+        status: true,
+        customerDeadline: true,
+        notes: true,
+        version: true,
+        createdAt: true,
+        totalAmount: canViewPayments,
+        customer: { select: { id: true, name: true, phone: true } },
+        garments: {
+          select: {
+            id: true,
+            garmentType: true,
+            quantity: true,
+            designNotes: true,
+            productionStatus: true,
+            qualityStatus: true,
+            fulfilmentMethod: true,
+            fulfilmentStatus: true,
+            version: true,
+          },
         },
       },
-    },
     orderBy: { customerDeadline: 'asc' },
     take: 100,
   });
@@ -114,7 +120,127 @@ ordersRouter.post(
     });
 
     emitWorkshopEvent('order:created', { orderId: order.id });
+    await notifyUsersWithPermission(
+      PERMISSIONS.TASKS_QUEUE_READ,
+      {
+        type: 'ORDER_CREATED',
+        title: 'New Order in Workshop',
+        message: `${order.customer.name}: ${order.garments.map((g) => g.garmentType).join(', ')}`,
+        entityType: 'order',
+        entityId: order.id,
+      },
+      req.authUser!.id
+    );
     res.status(201).json({ order });
+  }
+);
+
+ordersRouter.patch(
+  '/:id',
+  requirePermission(PERMISSIONS.ORDERS_UPDATE),
+  validateBody(updateOrderSchema),
+  async (req, res) => {
+    const id = paramStr(req.params.id);
+    const { status, customerDeadline, totalAmount, notes, version } = req.body;
+
+    const existing = await prisma.order.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    if (version !== undefined && existing.version !== version) {
+      res.status(409).json({
+        error: 'Order was updated by someone else. Refresh and try again.',
+        currentVersion: existing.version,
+      });
+      return;
+    }
+
+    const updated = await prisma.order.update({
+      where: { id },
+      data: {
+        ...(status !== undefined ? { status } : {}),
+        ...(customerDeadline !== undefined ? { customerDeadline: new Date(customerDeadline) } : {}),
+        ...(totalAmount !== undefined ? { totalAmount: new Prisma.Decimal(totalAmount) } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+        version: { increment: 1 },
+      },
+      include: {
+        customer: { select: { id: true, name: true, phone: true } },
+        garments: true,
+      },
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'ORDER_UPDATED',
+      entityType: 'order',
+      entityId: updated.id,
+      metadata: { status, customerDeadline },
+    });
+
+    emitWorkshopEvent('order:updated', { orderId: updated.id });
+    res.json({ order: updated });
+  }
+);
+
+ordersRouter.post(
+  '/:id/garments',
+  requirePermission(PERMISSIONS.ORDERS_UPDATE),
+  validateBody(createGarmentInputSchema),
+  async (req, res) => {
+    const orderId = paramStr(req.params.id);
+    const g = req.body;
+
+    const order = await prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+
+    const garment = await prisma.$transaction(async (tx) => {
+      const created = await tx.garment.create({
+        data: {
+          ...(g.id ? { id: g.id } : {}),
+          orderId,
+          garmentType: g.garmentType,
+          quantity: g.quantity,
+          designNotes: g.designNotes,
+          fulfilmentMethod: g.fulfilmentMethod,
+          measurementSnapshot: {
+            create: {
+              units: g.measurementSnapshot.units,
+              measurements: g.measurementSnapshot.measurements as Prisma.InputJsonValue,
+              sourceProfileVersion: g.measurementSnapshot.sourceProfileVersion ?? null,
+            },
+          },
+        },
+        include: { measurementSnapshot: true },
+      });
+
+      await tx.task.create({
+        data: {
+          garmentId: created.id,
+          title: `Tailor ${g.garmentType} (x${g.quantity})`,
+          status: 'TODO',
+        },
+      });
+
+      await tx.order.update({ where: { id: orderId }, data: { version: { increment: 1 } } });
+
+      return created;
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'GARMENT_ADDED',
+      entityType: 'garment',
+      entityId: garment.id,
+      metadata: { orderId },
+    });
+
+    emitWorkshopEvent('order:updated', { orderId, garmentId: garment.id });
+    res.status(201).json({ garment });
   }
 );
 
@@ -205,6 +331,7 @@ ordersRouter.post(
       metadata: { orderId, amount, method },
     });
 
+    emitWorkshopEvent('payment:recorded', { orderId, paymentId: payment.id });
     res.status(201).json({ payment });
   }
 );

@@ -6,6 +6,7 @@ import { recordAuditLog } from '../utils/audit.js';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { emitWorkshopEvent } from '../sockets/index.js';
+import { notifyUsersWithPermission } from '../services/notifications.js';
 
 export const qualityRouter = Router();
 qualityRouter.use(requireAuth);
@@ -63,6 +64,20 @@ qualityRouter.post(
     });
 
     emitWorkshopEvent('quality:checked', { garmentId, result });
+    await notifyUsersWithPermission(
+      result === 'FAILED' ? PERMISSIONS.TASKS_QUEUE_READ : PERMISSIONS.DELIVERIES_MANAGE,
+      {
+        type: `QUALITY_${result}`,
+        title: result === 'PASSED' ? 'Garment Passed Inspection' : 'Garment Needs Rework',
+        message:
+          result === 'PASSED'
+            ? `${garment.garmentType} passed quality control and is ready for fulfilment.`
+            : `${garment.garmentType} failed quality control${notes ? `: ${notes}` : ''}`,
+        entityType: 'garment',
+        entityId: garmentId,
+      },
+      req.authUser!.id
+    );
     res.status(201).json(outcome);
   }
 );

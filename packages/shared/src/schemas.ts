@@ -29,6 +29,12 @@ export const createRoleSchema = z.object({
   permissionKeys: z.array(z.string()).default([]),
 });
 
+export const updateRoleSchema = z.object({
+  name: z.string().trim().min(2).max(60).optional(),
+  description: z.string().trim().max(255).nullable().optional(),
+  permissionKeys: z.array(z.string()).optional(),
+});
+
 export const permissionOverrideSchema = z.object({
   permissionKey: z.string().min(1),
   effect: z.enum(['grant', 'deny']),
@@ -44,11 +50,25 @@ export const createCustomerSchema = z.object({
   notes: z.string().max(2000).optional(),
 });
 
+export const updateCustomerSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  phone: z.string().trim().min(5).max(30).optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  version: z.number().int().positive().optional(),
+});
+
 export const createMeasurementProfileSchema = z.object({
   id: uuidSchema.optional(),
   garmentType: z.string().trim().min(2).max(80),
   units: measurementUnitSchema.default('cm'),
   measurements: z.record(z.string(), z.union([z.number(), z.string()])),
+});
+
+export const updateMeasurementProfileSchema = z.object({
+  garmentType: z.string().trim().min(2).max(80).optional(),
+  units: measurementUnitSchema.optional(),
+  measurements: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
+  version: z.number().int().positive().optional(),
 });
 
 // --- Orders & Garments ---
@@ -105,6 +125,22 @@ export const createOrderSchema = z.object({
   garments: z.array(createGarmentInputSchema).min(1),
 });
 
+export const updateOrderSchema = z.object({
+  status: orderStatusSchema.optional(),
+  customerDeadline: z.string().datetime().optional(),
+  totalAmount: z.number().nonnegative().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  version: z.number().int().positive().optional(),
+});
+
+export const updateGarmentSchema = z.object({
+  garmentType: z.string().trim().min(2).max(80).optional(),
+  quantity: z.number().int().min(1).optional(),
+  designNotes: z.string().max(2000).nullable().optional(),
+  fulfilmentMethod: fulfilmentMethodSchema.optional(),
+  version: z.number().int().positive().optional(),
+});
+
 // --- Tasks ---
 export const taskStatusSchema = z.enum([
   'TODO',
@@ -126,6 +162,7 @@ export const updateTaskSchema = z.object({
   status: taskStatusSchema.optional(),
   assignedTo: uuidSchema.nullable().optional(),
   notes: z.string().max(1000).optional(),
+  internalDeadline: z.string().datetime().nullable().optional(),
   version: z.number().int().positive().optional(),
 });
 
@@ -168,6 +205,17 @@ export const completeDeliverySchema = z.object({
 export const failDeliverySchema = z.object({
   reason: z.string().trim().min(3).max(1000),
 });
+
+export const reassignDeliverySchema = z.object({
+  assignedTo: uuidSchema,
+  scheduledAt: z.string().datetime().nullable().optional(),
+  deliveryAddress: z.string().trim().min(3).max(500).optional(),
+  deliveryNotes: z.string().max(1000).nullable().optional(),
+  version: z.number().int().positive().optional(),
+});
+
+// --- Attachments ---
+export const attachmentEntityTypeSchema = z.enum(['garment', 'order', 'delivery']);
 
 // --- Payments ---
 export const paymentMethodSchema = z.enum(['CASH', 'MPESA', 'BANK_TRANSFER', 'ADJUSTMENT']);

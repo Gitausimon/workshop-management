@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { api, setStoredToken } from '../services/api.js';
+import { api, setStoredToken, setStoredRefreshToken } from '../services/api.js';
 
 export interface SessionUser {
   id: string;
@@ -22,6 +22,7 @@ export function LoginPage({ onLogin }: { onLogin: (user: SessionUser) => void })
     try {
       const res = await api.login(identifier.trim(), password);
       setStoredToken(res.token);
+      setStoredRefreshToken(res.refreshToken);
       onLogin(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed');

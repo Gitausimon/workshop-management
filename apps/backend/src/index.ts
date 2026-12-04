@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './utils/env.js';
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
 import { initSockets } from './sockets/index.js';

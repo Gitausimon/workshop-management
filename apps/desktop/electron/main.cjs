@@ -47,11 +47,71 @@ app.whenReady().then(async () => {
     }
     return store.createCustomerOffline(payload);
   });
+  ipcMain.handle('desktop:update-customer-offline', (_event, payload) => {
+    if (!payload || typeof payload.id !== 'string') throw new Error('Invalid customer update payload');
+    return store.updateCustomerOffline(payload);
+  });
+  ipcMain.handle('desktop:create-order-offline', (_event, payload) => {
+    if (!payload || typeof payload.customerId !== 'string' || !Array.isArray(payload.garments)) {
+      throw new Error('Invalid order payload');
+    }
+    return store.createOrderOffline(payload);
+  });
+  ipcMain.handle('desktop:update-order-offline', (_event, payload) => {
+    if (!payload || typeof payload.id !== 'string') throw new Error('Invalid order update payload');
+    return store.updateOrderOffline(payload);
+  });
+  ipcMain.handle('desktop:create-task-offline', (_event, payload) => {
+    if (!payload || typeof payload.garmentId !== 'string' || typeof payload.title !== 'string') {
+      throw new Error('Invalid task payload');
+    }
+    return store.createTaskOffline(payload);
+  });
+  ipcMain.handle('desktop:update-task-offline', (_event, payload) => {
+    if (!payload || typeof payload.id !== 'string') throw new Error('Invalid task update payload');
+    return store.updateTaskOffline(payload);
+  });
+  ipcMain.handle('desktop:record-payment-offline', (_event, payload) => {
+    if (!payload || typeof payload.orderId !== 'string' || typeof payload.amount !== 'number') {
+      throw new Error('Invalid payment payload');
+    }
+    return store.recordPaymentOffline(payload);
+  });
   ipcMain.handle('desktop:list-local-customers', () => store.listLocalCustomers());
+  ipcMain.handle('desktop:list-local-orders', () => store.listLocalOrders());
+  ipcMain.handle('desktop:list-local-tasks', () => store.listLocalTasks());
+  ipcMain.handle('desktop:list-local-payments', (_event, orderId) => store.listLocalPayments(orderId));
   ipcMain.handle('desktop:list-pending-outbox', () => store.listPendingOutbox());
+  ipcMain.handle('desktop:list-conflict-outbox', () => store.listConflictOutbox());
   ipcMain.handle('desktop:mark-operations-synced', (_event, operationIds) => {
     if (!Array.isArray(operationIds)) throw new Error('operationIds must be an array');
     store.markOperationsSynced(operationIds);
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:mark-operations-failed', (_event, items) => {
+    if (!Array.isArray(items)) throw new Error('items must be an array');
+    store.markOperationsFailed(items);
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:dismiss-outbox-operation', (_event, operationId) => {
+    if (typeof operationId !== 'string') throw new Error('operationId must be a string');
+    store.dismissOutboxOperation(operationId);
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:get-last-synced-at', () => store.getLastSyncedAt());
+  ipcMain.handle('desktop:apply-remote-changes', (_event, payload) => {
+    if (!payload || !payload.changes) throw new Error('Invalid sync changes payload');
+    store.applyRemoteChanges(payload);
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:retry-outbox-operation', (_event, operationId) => {
+    if (typeof operationId !== 'string') throw new Error('operationId must be a string');
+    store.retryOutboxOperation(operationId);
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:mark-operations-attempted', (_event, operationIds, errorMessage) => {
+    if (!Array.isArray(operationIds)) throw new Error('operationIds must be an array');
+    store.markOperationsAttempted(operationIds, errorMessage);
     return { ok: true };
   });
 
@@ -61,4 +121,3 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
-

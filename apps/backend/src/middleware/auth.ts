@@ -25,11 +25,40 @@ interface TokenPayload {
 }
 
 export function getJwtSecret(): string {
-  return process.env.JWT_SECRET || 'dev-secret-change-in-production-styles-by-gathoni';
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error('JWT_SECRET is required');
+  return secret;
+}
+
+export function getJwtRefreshSecret(): string {
+  const secret = process.env.JWT_REFRESH_SECRET;
+  if (!secret) throw new Error('JWT_REFRESH_SECRET is required');
+  return secret;
 }
 
 export function signAccessToken(userId: string, tokenVersion: number): string {
-  return jwt.sign({ sub: userId, tokenVersion }, getJwtSecret(), { expiresIn: '12h' });
+  return jwt.sign({ sub: userId, tokenVersion, type: 'access' }, getJwtSecret(), {
+    expiresIn: '15m',
+    issuer: 'styles-by-gathoni',
+    audience: 'workshop-api',
+  });
+}
+
+export function signRefreshToken(userId: string, tokenVersion: number): string {
+  return jwt.sign({ sub: userId, tokenVersion, type: 'refresh' }, getJwtRefreshSecret(), {
+    expiresIn: '30d',
+    issuer: 'styles-by-gathoni',
+    audience: 'workshop-refresh',
+  });
+}
+
+export function verifyRefreshToken(token: string): TokenPayload {
+  const decoded = jwt.verify(token, getJwtRefreshSecret(), {
+    issuer: 'styles-by-gathoni',
+    audience: 'workshop-refresh',
+  }) as TokenPayload & { type?: string };
+  if (decoded.type !== 'refresh') throw new Error('Invalid refresh token');
+  return decoded;
 }
 
 export async function resolveUserPermissions(userId: string) {
@@ -96,7 +125,14 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 
   const token = header.slice('Bearer '.length).trim();
   try {
-    const decoded = jwt.verify(token, getJwtSecret()) as TokenPayload;
+    const decoded = jwt.verify(token, getJwtSecret(), {
+      issuer: 'styles-by-gathoni',
+      audience: 'workshop-api',
+    }) as TokenPayload & { type?: string };
+    if (decoded.type !== 'access') {
+      res.status(401).json({ error: 'Invalid token type' });
+      return;
+    }
     const resolved = await resolveUserPermissions(decoded.sub);
     if (!resolved || resolved.user.tokenVersion !== decoded.tokenVersion) {
       res.status(401).json({ error: 'Session expired or revoked' });

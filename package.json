@@ -13,11 +13,16 @@
     "dev:mobile": "npm run dev --workspace=@workshop/mobile",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present"
+    "lint": "npm run lint --workspaces --if-present",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed"
   },
   "engines": {
     "node": ">=18.19.0",
     "npm": ">=9.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "jsdom": "^29.1.1"
   }
 }
-

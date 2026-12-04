@@ -1,21 +1,33 @@
 import { createApiClient } from '@workshop/api-client';
 
 const TOKEN_KEY = 'sbg_mobile_token';
+const REFRESH_KEY = 'sbg_mobile_refresh_token';
+
+export function getStoredRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_KEY);
+}
+
+export function setStoredRefreshToken(token: string | null) {
+  if (token) localStorage.setItem(REFRESH_KEY, token);
+  else localStorage.removeItem(REFRESH_KEY);
+}
 
 export function getStoredToken(): string | null {
-  return sessionStorage.getItem(TOKEN_KEY);
+  return localStorage.getItem(TOKEN_KEY);
 }
 
 export function setStoredToken(token: string | null) {
-  if (token) {
-    sessionStorage.setItem(TOKEN_KEY, token);
-  } else {
-    sessionStorage.removeItem(TOKEN_KEY);
-  }
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
 }
 
+export const API_BASE_URL =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL || '/api/v1';
+
+export const SOCKET_BASE_URL =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_SOCKET_URL || undefined;
+
 export const api = createApiClient({
-  baseUrl: '/api/v1',
+  baseUrl: API_BASE_URL,
   getToken: getStoredToken,
 });
-

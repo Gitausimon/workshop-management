@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../src/utils/env.js';
 import { prisma } from '../src/utils/prisma.js';
 import { seedDatabase } from '../src/utils/seed.js';
 

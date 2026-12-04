@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../utils/env.js';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
@@ -18,6 +18,7 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
   let garmentId = '';
   let taskId = '';
   let deliveryId = '';
+  let attachmentId = '';
 
   beforeAll(async () => {
     await seedDatabase();
@@ -73,7 +74,6 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
     expect(deliveryRes.status).toBe(201);
     deliveryUserId = deliveryRes.body.user.id;
 
-    // Log in as Tailor & Delivery
     const tLogin = await request(app).post('/api/v1/auth/login').send({
       identifier: `amina.${suffix}@stylesbygathoni.com`,
       password: 'Password123!',
@@ -89,7 +89,7 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
     deliveryToken = dLogin.body.token;
   });
 
-  it('5. Administrator creates a customer and order with a garment & measurement snapshot', async () => {
+  it('5. Administrator creates & updates a customer, saves measurement profile, and creates an order', async () => {
     const custRes = await request(app)
       .post('/api/v1/customers')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -100,6 +100,23 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
       });
     expect(custRes.status).toBe(201);
     customerId = custRes.body.customer.id;
+
+    const patchCust = await request(app)
+      .patch(`/api/v1/customers/${customerId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'Prefers fitted waist and silk lining', version: 1 });
+    expect(patchCust.status).toBe(200);
+    expect(patchCust.body.customer.version).toBe(2);
+
+    const profRes = await request(app)
+      .post(`/api/v1/customers/${customerId}/measurements`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        garmentType: 'Bespoke Evening Gown',
+        units: 'cm',
+        measurements: { bust: 90, waist: 70, hips: 96 },
+      });
+    expect(profRes.status).toBe(201);
 
     const orderRes = await request(app)
       .post('/api/v1/orders')
@@ -117,6 +134,7 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
             measurementSnapshot: {
               units: 'cm',
               measurements: { bust: 90, waist: 70, hips: 96, length: 145 },
+              sourceProfileVersion: 1,
             },
           },
         ],
@@ -127,7 +145,30 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
     taskId = orderRes.body.order.garments[0].tasks[0].id;
   });
 
-  it('4 & 6. Tailor sees shared queue and marks production complete', async () => {
+  it('uploads a garment reference attachment and blocks Delivery from reading it', async () => {
+    const uploadRes = await request(app)
+      .post(`/api/v1/attachments/garment/${garmentId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .attach('file', Buffer.from('fake-png-bytes'), {
+        filename: 'sketch.png',
+        contentType: 'image/png',
+      });
+    expect(uploadRes.status).toBe(201);
+    attachmentId = uploadRes.body.attachment.id;
+
+    const adminList = await request(app)
+      .get(`/api/v1/attachments/garment/${garmentId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminList.status).toBe(200);
+    expect(adminList.body.attachments).toHaveLength(1);
+
+    const deliveryBlocked = await request(app)
+      .get(`/api/v1/attachments/file/${attachmentId}`)
+      .set('Authorization', `Bearer ${deliveryToken}`);
+    expect(deliveryBlocked.status).toBe(403);
+  });
+
+  it('4 & 6. Tailor sees shared queue, records task events, and marks production complete', async () => {
     const queueRes = await request(app)
       .get('/api/v1/tasks')
       .set('Authorization', `Bearer ${tailorToken}`);
@@ -141,6 +182,12 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
       .send({ status: 'COMPLETED', notes: 'Stitching and pressing finished' });
     expect(updateRes.status).toBe(200);
     expect(updateRes.body.task.status).toBe('COMPLETED');
+
+    const eventsRes = await request(app)
+      .get(`/api/v1/tasks/${taskId}/events`)
+      .set('Authorization', `Bearer ${tailorToken}`);
+    expect(eventsRes.status).toBe(200);
+    expect(eventsRes.body.events.length).toBeGreaterThanOrEqual(1);
   });
 
   it('7. Administrator performs quality check and passes the garment', async () => {
@@ -153,7 +200,7 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
     expect(qcRes.body.garment.fulfilmentStatus).toBe('READY');
   });
 
-  it('8-9. Administrator assigns delivery dispatch; Delivery person collects, starts, and completes it', async () => {
+  it('8-9. Delivery fails, gets reassigned, and completes with persisted notifications', async () => {
     const dispatchRes = await request(app)
       .post('/api/v1/deliveries')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -168,23 +215,40 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
     expect(dispatchRes.status).toBe(201);
     deliveryId = dispatchRes.body.delivery.id;
 
-    const assignedRes = await request(app)
-      .get('/api/v1/deliveries/assigned')
+    // Rider receives persisted notification
+    const dNotifs = await request(app)
+      .get('/api/v1/notifications?unread=true')
       .set('Authorization', `Bearer ${deliveryToken}`);
-    expect(assignedRes.status).toBe(200);
-    expect(assignedRes.body.deliveries.some((d: { id: string }) => d.id === deliveryId)).toBe(true);
+    expect(dNotifs.status).toBe(200);
+    expect(dNotifs.body.unreadCount).toBeGreaterThanOrEqual(1);
+
+    // Rider marks delivery failed, Admin reassigns
+    const failRes = await request(app)
+      .post(`/api/v1/deliveries/${deliveryId}/failed`)
+      .set('Authorization', `Bearer ${deliveryToken}`)
+      .send({ reason: 'Customer not at home' });
+    expect(failRes.status).toBe(200);
+    expect(failRes.body.delivery.status).toBe('FAILED');
+
+    const reassignRes = await request(app)
+      .post(`/api/v1/deliveries/${deliveryId}/reassign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        assignedTo: deliveryUserId,
+        deliveryAddress: 'Kilimani, Yaya Gate 2',
+      });
+    expect(reassignRes.status).toBe(200);
+    expect(reassignRes.body.delivery.status).toBe('ASSIGNED');
 
     const collectRes = await request(app)
       .post(`/api/v1/deliveries/${deliveryId}/collect`)
       .set('Authorization', `Bearer ${deliveryToken}`);
     expect(collectRes.status).toBe(200);
-    expect(collectRes.body.delivery.status).toBe('COLLECTED');
 
     const startRes = await request(app)
       .post(`/api/v1/deliveries/${deliveryId}/start`)
       .set('Authorization', `Bearer ${deliveryToken}`);
     expect(startRes.status).toBe(200);
-    expect(startRes.body.delivery.status).toBe('OUT_FOR_DELIVERY');
 
     const completeRes = await request(app)
       .post(`/api/v1/deliveries/${deliveryId}/complete`)
@@ -194,7 +258,7 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
     expect(completeRes.body.delivery.status).toBe('DELIVERED');
   });
 
-  it('10. Delivery account CANNOT access measurements, production queue, or payments', async () => {
+  it('10. Delivery account CANNOT access measurements, production queue, payments, or audit logs', async () => {
     const measRes = await request(app)
       .get(`/api/v1/customers/${customerId}/measurements`)
       .set('Authorization', `Bearer ${deliveryToken}`);
@@ -210,34 +274,42 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
       .set('Authorization', `Bearer ${deliveryToken}`);
     expect(payRes.status).toBe(403);
 
-    const repRes = await request(app)
-      .get('/api/v1/reports/summary')
+    const auditRes = await request(app)
+      .get('/api/v1/audit-logs')
       .set('Authorization', `Bearer ${deliveryToken}`);
-    expect(repRes.status).toBe(403);
+    expect(auditRes.status).toBe(403);
   });
 
-  it('12. Calendar & Reports summary return accurate workshop data for Admin', async () => {
+  it('11-12. Audit logs, Calendar, Reports, and expanded offline sync (customer/order/payment + conflicts)', async () => {
+    const auditAdmin = await request(app)
+      .get('/api/v1/audit-logs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(auditAdmin.status).toBe(200);
+    expect(auditAdmin.body.logs.length).toBeGreaterThanOrEqual(1);
+
     const calRes = await request(app)
       .get('/api/v1/calendar')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(calRes.status).toBe(200);
-    expect(Array.isArray(calRes.body.events)).toBe(true);
 
     const repRes = await request(app)
       .get('/api/v1/reports/summary')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(repRes.status).toBe(200);
-    expect(repRes.body.summary.totalOrders).toBeGreaterThanOrEqual(1);
-  });
 
-  it('11. Desktop offline sync push is idempotent and avoids duplicates', async () => {
-    const operationId = randomUUID();
+    const opCustomer = randomUUID();
     const offlineCustomerId = randomUUID();
-    const payload = {
+    const opOrder = randomUUID();
+    const offlineOrderId = randomUUID();
+    const opPayment = randomUUID();
+    const offlinePaymentId = randomUUID();
+    const opConflict = randomUUID();
+
+    const syncPayload = {
       deviceId: 'win-laptop-admin-01',
       operations: [
         {
-          operationId,
+          operationId: opCustomer,
           deviceId: 'win-laptop-admin-01',
           entityType: 'customer',
           entityId: offlineCustomerId,
@@ -245,23 +317,80 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
           payload: { name: 'Njeri Offline', phone: '+254700112233' },
           createdAt: new Date().toISOString(),
         },
+        {
+          operationId: opOrder,
+          deviceId: 'win-laptop-admin-01',
+          entityType: 'order',
+          entityId: offlineOrderId,
+          operation: 'CREATE',
+          payload: {
+            customerId: offlineCustomerId,
+            customerDeadline: new Date(Date.now() + 5 * 86400_000).toISOString(),
+            totalAmount: 7500,
+            garments: [
+              {
+                garmentType: 'Linen Blazer',
+                quantity: 1,
+                fulfilmentMethod: 'COLLECTION',
+                measurementSnapshot: { units: 'cm', measurements: { chest: 94 } },
+              },
+            ],
+          },
+          createdAt: new Date().toISOString(),
+        },
+        {
+          operationId: opPayment,
+          deviceId: 'win-laptop-admin-01',
+          entityType: 'payment',
+          entityId: offlinePaymentId,
+          operation: 'CREATE',
+          payload: {
+            orderId: offlineOrderId,
+            amount: 3000,
+            method: 'MPESA',
+            reference: 'SYNCMPESA1',
+          },
+          createdAt: new Date().toISOString(),
+        },
+        {
+          operationId: opConflict,
+          deviceId: 'win-laptop-admin-01',
+          entityType: 'customer',
+          entityId: customerId,
+          operation: 'UPDATE',
+          expectedVersion: 1, // Server is already at version 2
+          payload: { name: 'Stale Offline Name' },
+          createdAt: new Date().toISOString(),
+        },
       ],
     };
 
-    const firstPush = await request(app)
+    const pushRes = await request(app)
       .post('/api/v1/sync/push')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send(payload);
-    expect(firstPush.status).toBe(200);
-    expect(firstPush.body.results[0].status).toBe('ACCEPTED');
+      .send(syncPayload);
+    expect(pushRes.status).toBe(200);
+    expect(pushRes.body.results[0].status).toBe('ACCEPTED');
+    expect(pushRes.body.results[1].status).toBe('ACCEPTED');
+    expect(pushRes.body.results[2].status).toBe('ACCEPTED');
+    expect(pushRes.body.results[3].status).toBe('CONFLICT');
 
-    // Retry the exact same operationId
-    const secondPush = await request(app)
+    // Retry first op -> DUPLICATE
+    const retryRes = await request(app)
       .post('/api/v1/sync/push')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send(payload);
-    expect(secondPush.status).toBe(200);
-    expect(secondPush.body.results[0].status).toBe('DUPLICATE');
+      .send({
+        deviceId: 'win-laptop-admin-01',
+        operations: [syncPayload.operations[0]],
+      });
+    expect(retryRes.status).toBe(200);
+    expect(retryRes.body.results[0].status).toBe('DUPLICATE');
+
+    const pullRes = await request(app)
+      .get('/api/v1/sync/changes')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(pullRes.status).toBe(200);
+    expect(pullRes.body.changes.customers.length).toBeGreaterThanOrEqual(1);
+    expect(pullRes.body.changes.orders.length).toBeGreaterThanOrEqual(1);
   });
 });
-

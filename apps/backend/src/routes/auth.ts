@@ -7,8 +7,11 @@ import {
   requireAuth,
   resolveUserPermissions,
   signAccessToken,
+  signRefreshToken,
+  verifyRefreshToken,
 } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
+import { disconnectUser } from '../sockets/index.js';
 
 export const authRouter = Router();
 
@@ -34,6 +37,7 @@ authRouter.post('/login', validateBody(loginSchema), async (req, res) => {
   }
 
   const token = signAccessToken(user.id, user.tokenVersion);
+  const refreshToken = signRefreshToken(user.id, user.tokenVersion);
   await recordAuditLog({
     userId: user.id,
     action: 'AUTH_LOGIN',
@@ -43,6 +47,7 @@ authRouter.post('/login', validateBody(loginSchema), async (req, res) => {
 
   res.json({
     token,
+    refreshToken,
     user: {
       id: resolved.authUser.id,
       name: resolved.authUser.name,
@@ -66,6 +71,8 @@ authRouter.post('/logout', requireAuth, async (req, res) => {
     entityId: req.authUser!.id,
   });
 
+  disconnectUser(req.authUser!.id);
+
   res.json({ ok: true });
 });
 
@@ -79,5 +86,36 @@ authRouter.get('/me', requireAuth, (req, res) => {
       permissions: Array.from(req.authUser!.permissions),
     },
   });
+});
+
+authRouter.post('/refresh', async (req, res) => {
+  const refreshToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : '';
+  if (!refreshToken) {
+    res.status(400).json({ error: 'Refresh token is required' });
+    return;
+  }
+
+  try {
+    const decoded = verifyRefreshToken(refreshToken);
+    const resolved = await resolveUserPermissions(decoded.sub);
+    if (!resolved || resolved.user.tokenVersion !== decoded.tokenVersion) {
+      res.status(401).json({ error: 'Session expired or revoked' });
+      return;
+    }
+
+    res.json({
+      token: signAccessToken(resolved.user.id, resolved.user.tokenVersion),
+      refreshToken: signRefreshToken(resolved.user.id, resolved.user.tokenVersion),
+      user: {
+        id: resolved.authUser.id,
+        name: resolved.authUser.name,
+        identifier: resolved.authUser.identifier,
+        roles: resolved.authUser.roles,
+        permissions: Array.from(resolved.authUser.permissions),
+      },
+    });
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired refresh token' });
+  }
 });
 

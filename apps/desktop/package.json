@@ -7,7 +7,8 @@
     "dev": "vite --port 5174",
     "dev:electron": "electron .",
     "build": "tsc -b && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "package:win": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
     "@workshop/api-client": "*",
@@ -22,8 +23,21 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
     "vitest": "^2.1.5"
+  },
+  "build": {
+    "appId": "com.stylesbygathoni.workshop",
+    "productName": "Styles by Gathoni Workshop",
+    "directories": { "output": "release" },
+    "files": ["dist/**/*", "electron/**/*", "package.json"],
+    "icon": "public/icon.png",
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "signAndEditExecutable": false
+    },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
   }
 }

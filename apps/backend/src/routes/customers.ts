@@ -4,6 +4,8 @@ import {
   PERMISSIONS,
   createCustomerSchema,
   createMeasurementProfileSchema,
+  updateCustomerSchema,
+  updateMeasurementProfileSchema,
 } from '@workshop/shared';
 import { prisma } from '../utils/prisma.js';
 import { paramStr } from '../utils/params.js';
@@ -55,6 +57,48 @@ customersRouter.post(
     });
 
     res.status(201).json({ customer });
+  }
+);
+
+customersRouter.patch(
+  '/:id',
+  requirePermission(PERMISSIONS.CUSTOMERS_WRITE),
+  validateBody(updateCustomerSchema),
+  async (req, res) => {
+    const id = paramStr(req.params.id);
+    const { name, phone, notes, version } = req.body;
+
+    const existing = await prisma.customer.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Customer not found' });
+      return;
+    }
+    if (version !== undefined && existing.version !== version) {
+      res.status(409).json({
+        error: 'Customer was updated by someone else. Refresh and try again.',
+        currentVersion: existing.version,
+      });
+      return;
+    }
+
+    const customer = await prisma.customer.update({
+      where: { id },
+      data: {
+        ...(name !== undefined ? { name } : {}),
+        ...(phone !== undefined ? { phone } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+        version: { increment: 1 },
+      },
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'CUSTOMER_UPDATED',
+      entityType: 'customer',
+      entityId: customer.id,
+    });
+
+    res.json({ customer });
   }
 );
 
@@ -122,6 +166,123 @@ customersRouter.post(
     });
 
     res.status(201).json({ measurementProfile: profile });
+  }
+);
+
+customersRouter.patch(
+  '/:customerId/measurements/:id',
+  requirePermission(PERMISSIONS.MEASUREMENTS_WRITE),
+  validateBody(updateMeasurementProfileSchema),
+  async (req, res) => {
+    const customerId = paramStr(req.params.customerId);
+    const id = paramStr(req.params.id);
+    const { garmentType, units, measurements, version } = req.body;
+
+    const existing = await prisma.measurementProfile.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Measurement profile not found' });
+      return;
+    }
+    if (version !== undefined && existing.version !== version) {
+      res.status(409).json({
+        error: 'Measurement profile was updated by someone else. Refresh and try again.',
+        currentVersion: existing.version,
+      });
+      return;
+    }
+
+    const profile = await prisma.measurementProfile.update({
+      where: { id },
+      data: {
+        ...(garmentType !== undefined ? { garmentType } : {}),
+        ...(units !== undefined ? { units } : {}),
+        ...(measurements !== undefined ? { measurements: measurements as Prisma.InputJsonValue } : {}),
+        version: { increment: 1 },
+      },
+    });
+
+    res.json({ measurementProfile: profile });
+  }
+);
+
+customersRouter.delete(
+  '/:customerId/measurements/:id',
+  requirePermission(PERMISSIONS.MEASUREMENTS_WRITE),
+  async (req, res) => {
+    const customerId = paramStr(req.params.customerId);
+    const id = paramStr(req.params.id);
+
+    await prisma.measurementProfile.deleteMany({
+      where: { id, customerId },
+    });
+
+    res.status(204).end();
+  }
+);
+
+customersRouter.patch(
+  '/measurements/:profileId',
+  requirePermission(PERMISSIONS.MEASUREMENTS_WRITE),
+  validateBody(updateMeasurementProfileSchema),
+  async (req, res) => {
+    const id = paramStr(req.params.profileId);
+    const existing = await prisma.measurementProfile.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Measurement profile not found' });
+      return;
+    }
+
+    const { garmentType, units, measurements, version } = req.body;
+    if (version !== undefined && existing.version !== version) {
+      res.status(409).json({
+        error: 'Measurement profile was updated by someone else.',
+        currentVersion: existing.version,
+      });
+      return;
+    }
+
+    const profile = await prisma.measurementProfile.update({
+      where: { id },
+      data: {
+        ...(garmentType !== undefined ? { garmentType } : {}),
+        ...(units !== undefined ? { units } : {}),
+        ...(measurements !== undefined ? { measurements: measurements as Prisma.InputJsonValue } : {}),
+        version: { increment: 1 },
+      },
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'MEASUREMENTS_UPDATED',
+      entityType: 'measurement_profile',
+      entityId: id,
+      metadata: { customerId: existing.customerId },
+    });
+
+    res.json({ measurementProfile: profile });
+  }
+);
+
+customersRouter.delete(
+  '/measurements/:profileId',
+  requirePermission(PERMISSIONS.MEASUREMENTS_WRITE),
+  async (req, res) => {
+    const id = paramStr(req.params.profileId);
+    const existing = await prisma.measurementProfile.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Measurement profile not found' });
+      return;
+    }
+
+    await prisma.measurementProfile.delete({ where: { id } });
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'MEASUREMENTS_DELETED',
+      entityType: 'measurement_profile',
+      entityId: id,
+      metadata: { customerId: existing.customerId },
+    });
+    res.json({ ok: true });
   }
 );
 

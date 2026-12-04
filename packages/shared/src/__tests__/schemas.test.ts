@@ -4,6 +4,9 @@ import {
   PERMISSIONS,
   SYSTEM_ROLES,
   createOrderSchema,
+  reassignDeliverySchema,
+  updateCustomerSchema,
+  updateOrderSchema,
 } from '../index.js';
 
 describe('@workshop/shared RBAC & Schemas', () => {
@@ -34,5 +37,15 @@ describe('@workshop/shared RBAC & Schemas', () => {
     });
     expect(parsed.success).toBe(true);
   });
-});
 
+  it('validates customer, order update, and delivery reassign payloads', () => {
+    expect(updateCustomerSchema.safeParse({ name: 'Njeri', version: 1 }).success).toBe(true);
+    expect(updateOrderSchema.safeParse({ status: 'COMPLETED', version: 2 }).success).toBe(true);
+    expect(
+      reassignDeliverySchema.safeParse({
+        assignedTo: '11111111-1111-4111-8111-111111111111',
+        deliveryAddress: 'Westlands, Nairobi',
+      }).success
+    ).toBe(true);
+  });
+});

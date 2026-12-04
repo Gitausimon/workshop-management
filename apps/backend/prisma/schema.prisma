@@ -33,6 +33,8 @@ model User {
   deliveryEvents      DeliveryEvent[]
   recordedPayments    Payment[]
   activityLogs        ActivityLog[]
+  attachments         Attachment[]
+  notifications       Notification[]
 
   @@map("users")
 }
@@ -355,5 +357,45 @@ model SyncOperation {
 
   @@index([deviceId])
   @@map("sync_operations")
+}
+
+// ============================================================================
+// 6. Attachments & Notifications
+// ============================================================================
+
+model Attachment {
+  id           String   @id @default(uuid()) @db.Uuid
+  entityType   String   @map("entity_type") // 'garment' | 'order' | 'delivery'
+  entityId     String   @map("entity_id") @db.Uuid
+  fileName     String   @map("file_name")
+  mimeType     String   @map("mime_type")
+  sizeBytes    Int      @map("size_bytes")
+  storageKey   String   @unique @map("storage_key")
+  uploadedById String   @map("uploaded_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  uploadedBy User @relation(fields: [uploadedById], references: [id])
+
+  @@index([entityType, entityId])
+  @@map("attachments")
+}
+
+model Notification {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  type       String
+  title      String
+  message    String
+  entityType String?   @map("entity_type")
+  entityId   String?   @map("entity_id")
+  payload    Json?
+  readAt     DateTime? @map("read_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
 }
 

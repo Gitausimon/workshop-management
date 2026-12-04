@@ -4,6 +4,7 @@ import {
   completeDeliverySchema,
   createDeliverySchema,
   failDeliverySchema,
+  reassignDeliverySchema,
 } from '@workshop/shared';
 import { prisma } from '../utils/prisma.js';
 import { paramStr } from '../utils/params.js';
@@ -11,6 +12,7 @@ import { recordAuditLog } from '../utils/audit.js';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { emitWorkshopEvent } from '../sockets/index.js';
+import { createNotification, notifyUsersWithPermission } from '../services/notifications.js';
 
 export const deliveriesRouter = Router();
 deliveriesRouter.use(requireAuth);
@@ -151,6 +153,14 @@ deliveriesRouter.post(
     });
 
     emitWorkshopEvent('delivery:assigned', { deliveryId: delivery.id, assignedTo });
+    await createNotification({
+      userId: assignedTo,
+      type: 'DELIVERY_ASSIGNED',
+      title: 'New Delivery Assigned',
+      message: `${customerNameSnapshot} — ${deliveryAddress}`,
+      entityType: 'delivery',
+      entityId: delivery.id,
+    });
     res.status(201).json({ delivery: toDeliveryDto(delivery) });
   }
 );
@@ -324,7 +334,18 @@ deliveriesRouter.post(
       metadata: { recipientName },
     });
 
-    emitWorkshopEvent('delivery:completed', { deliveryId });
+    emitWorkshopEvent('delivery:completed', { deliveryId, assignedTo: updated.assignedToId });
+    await notifyUsersWithPermission(
+      PERMISSIONS.DELIVERIES_MANAGE,
+      {
+        type: 'DELIVERY_COMPLETED',
+        title: 'Delivery Completed',
+        message: `Delivered to ${recipientName} (${updated.customerNameSnapshot})`,
+        entityType: 'delivery',
+        entityId: deliveryId,
+      },
+      req.authUser!.id
+    );
     res.json({ delivery: toDeliveryDto(updated) });
   }
 );
@@ -352,7 +373,126 @@ deliveriesRouter.post(
       {},
       reason
     );
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'DELIVERY_FAILED',
+      entityType: 'delivery',
+      entityId: deliveryId,
+      metadata: { reason },
+    });
+
+    emitWorkshopEvent('delivery:failed', { deliveryId, assignedTo: updated.assignedToId });
+    await notifyUsersWithPermission(
+      PERMISSIONS.DELIVERIES_MANAGE,
+      {
+        type: 'DELIVERY_FAILED',
+        title: 'Delivery Failed / Returned',
+        message: `${updated.customerNameSnapshot}: ${reason}`,
+        entityType: 'delivery',
+        entityId: deliveryId,
+      },
+      req.authUser!.id
+    );
     res.json({ delivery: toDeliveryDto(updated) });
+  }
+);
+
+deliveriesRouter.post(
+  '/:id/reassign',
+  requirePermission(PERMISSIONS.DELIVERIES_MANAGE),
+  validateBody(reassignDeliverySchema),
+  async (req, res) => {
+    const deliveryId = paramStr(req.params.id);
+    const existing = await prisma.delivery.findUnique({ where: { id: deliveryId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Delivery not found' });
+      return;
+    }
+    if (existing.status === 'DELIVERED') {
+      res.status(400).json({ error: 'Cannot reassign an already delivered dispatch' });
+      return;
+    }
+
+    const { assignedTo, scheduledAt, deliveryAddress, deliveryNotes, version } = req.body;
+    if (version !== undefined && existing.version !== version) {
+      res.status(409).json({ error: 'Delivery changed by someone else.', currentVersion: existing.version });
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.delivery.update({
+        where: { id: deliveryId },
+        data: {
+          assignedToId: assignedTo,
+          status: existing.status === 'FAILED' ? 'ASSIGNED' : existing.status,
+          ...(scheduledAt !== undefined
+            ? { scheduledAt: scheduledAt ? new Date(scheduledAt) : null }
+            : {}),
+          ...(deliveryAddress !== undefined ? { deliveryAddress } : {}),
+          ...(deliveryNotes !== undefined ? { deliveryNotes } : {}),
+          version: { increment: 1 },
+        },
+        include: {
+          items: { include: { garment: { select: { id: true, garmentType: true } } } },
+        },
+      });
+
+      await tx.deliveryEvent.create({
+        data: {
+          deliveryId,
+          userId: req.authUser!.id,
+          eventType: 'REASSIGNED',
+          notes: `Assigned to rider ${assignedTo}`,
+        },
+      });
+
+      return next;
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'DELIVERY_REASSIGNED',
+      entityType: 'delivery',
+      entityId: deliveryId,
+      metadata: { assignedTo },
+    });
+
+    emitWorkshopEvent('delivery:assigned', { deliveryId, assignedTo });
+    await createNotification({
+      userId: assignedTo,
+      type: 'DELIVERY_ASSIGNED',
+      title: 'Delivery Assigned to You',
+      message: `${updated.customerNameSnapshot} — ${updated.deliveryAddress}`,
+      entityType: 'delivery',
+      entityId: deliveryId,
+    });
+
+    res.json({ delivery: toDeliveryDto(updated) });
+  }
+);
+
+deliveriesRouter.get(
+  '/:id/events',
+  requirePermission(PERMISSIONS.DELIVERIES_ASSIGNED_READ),
+  async (req, res) => {
+    const deliveryId = paramStr(req.params.id);
+    const check = await assertAssignedOrAdmin(
+      deliveryId,
+      req.authUser!.id,
+      req.authUser!.permissions.has(PERMISSIONS.DELIVERIES_MANAGE)
+    );
+    if ('error' in check) {
+      res.status(check.error).json({ error: check.message });
+      return;
+    }
+
+    const events = await prisma.deliveryEvent.findMany({
+      where: { deliveryId },
+      include: { user: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json({ events });
   }
 );
 

@@ -5,6 +5,7 @@ import {
   createRoleSchema,
   createUserSchema,
   permissionOverrideSchema,
+  updateRoleSchema,
   updateUserSchema,
 } from '@workshop/shared';
 import { prisma } from '../utils/prisma.js';
@@ -12,6 +13,7 @@ import { paramStr } from '../utils/params.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
+import { disconnectUser } from '../sockets/index.js';
 
 export const usersRouter = Router();
 usersRouter.use(requireAuth);
@@ -25,14 +27,25 @@ usersRouter.get('/users', requirePermission(PERMISSIONS.USERS_READ), async (_req
       active: true,
       createdAt: true,
       roles: { include: { role: { select: { id: true, name: true } } } },
+      permissionOverrides: {
+        include: { permission: { select: { key: true } } },
+      },
     },
     orderBy: { createdAt: 'desc' },
   });
 
   res.json({
     users: users.map((u) => ({
-      ...u,
+      id: u.id,
+      name: u.name,
+      identifier: u.identifier,
+      active: u.active,
+      createdAt: u.createdAt,
       roles: u.roles.map((r) => r.role),
+      overrides: u.permissionOverrides.map((ov) => ({
+        permissionKey: ov.permission.key,
+        effect: ov.effect,
+      })),
     })),
   });
 });
@@ -112,6 +125,9 @@ usersRouter.patch(
       });
     });
 
+    // Disconnect user from active sessions if the account is deactivated
+    if (active === false || Boolean(roleIds)) disconnectUser(id);
+
     await recordAuditLog({
       userId: req.authUser!.id,
       action: 'USER_UPDATED',
@@ -170,6 +186,7 @@ usersRouter.post(
       metadata: { permissionKey, effect },
     });
 
+    disconnectUser(id);
     res.json({ ok: true });
   }
 );
@@ -234,4 +251,154 @@ usersRouter.post(
     });
   }
 );
+
+usersRouter.patch(
+  '/roles/:id',
+  requirePermission(PERMISSIONS.ROLES_MANAGE),
+  validateBody(updateRoleSchema),
+  async (req, res) => {
+    const id = paramStr(req.params.id);
+    const { name, description, permissionKeys } = req.body;
+
+    const existing = await prisma.role.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Role not found' });
+      return;
+    }
+    if (existing.isSystemRole && name && name !== existing.name) {
+      res.status(400).json({ error: 'System roles cannot be renamed' });
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (permissionKeys !== undefined) {
+        const perms = await tx.permission.findMany({
+          where: { key: { in: permissionKeys } },
+        });
+        await tx.rolePermission.deleteMany({ where: { roleId: id } });
+        if (perms.length > 0) {
+          await tx.rolePermission.createMany({
+            data: perms.map((p) => ({ roleId: id, permissionId: p.id })),
+          });
+        }
+        // Revoke active tokens for users holding this role so permission changes apply immediately
+        const holders = await tx.userRole.findMany({
+          where: { roleId: id },
+          select: { userId: true },
+        });
+        if (holders.length > 0) {
+          await tx.user.updateMany({
+            where: { id: { in: holders.map((h) => h.userId) } },
+            data: { tokenVersion: { increment: 1 } },
+          });
+        }
+      }
+
+      return tx.role.update({
+        where: { id },
+        data: {
+          ...(name !== undefined ? { name } : {}),
+          ...(description !== undefined ? { description } : {}),
+        },
+        include: { permissions: { include: { permission: true } } },
+      });
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'ROLE_UPDATED',
+      entityType: 'role',
+      entityId: id,
+      metadata: { name, permissionKeys },
+    });
+
+    res.json({
+      role: {
+        id: updated.id,
+        name: updated.name,
+        description: updated.description,
+        isSystemRole: updated.isSystemRole,
+        permissions: updated.permissions.map((p) => p.permission.key),
+      },
+    });
+  }
+);
+
+usersRouter.delete(
+  '/users/:id/overrides/:permissionKey',
+  requirePermission(PERMISSIONS.ROLES_MANAGE),
+  async (req, res) => {
+    const id = paramStr(req.params.id);
+    const permissionKey = paramStr(req.params.permissionKey);
+    const perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
+    if (!perm) {
+      res.status(404).json({ error: 'Permission key not found' });
+      return;
+    }
+
+    await prisma.userPermissionOverride.deleteMany({
+      where: { userId: id, permissionId: perm.id },
+    });
+    await prisma.user.update({
+      where: { id },
+      data: { tokenVersion: { increment: 1 } },
+    });
+
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'PERMISSION_OVERRIDE_REMOVED',
+      entityType: 'user',
+      entityId: id,
+      metadata: { permissionKey },
+    });
+
+    disconnectUser(id);
+    res.json({ ok: true });
+  }
+);
+
+usersRouter.delete(
+  '/roles/:id',
+  requirePermission(PERMISSIONS.ROLES_MANAGE),
+  async (req, res) => {
+    const id = paramStr(req.params.id);
+    const role = await prisma.role.findUnique({
+      where: { id },
+      include: { _count: { select: { users: true } } },
+    });
+    if (!role) {
+      res.status(404).json({ error: 'Role not found' });
+      return;
+    }
+    if (role.isSystemRole) {
+      res.status(400).json({ error: 'System roles cannot be deleted' });
+      return;
+    }
+    if (role._count.users > 0) {
+      res.status(409).json({ error: 'Role is assigned to one or more users' });
+      return;
+    }
+
+    await prisma.role.delete({ where: { id } });
+    await recordAuditLog({
+      userId: req.authUser!.id,
+      action: 'ROLE_DELETED',
+      entityType: 'role',
+      entityId: id,
+      metadata: { name: role.name },
+    });
+    res.json({ ok: true });
+  }
+);
+
+usersRouter.get('/audit-logs', requirePermission(PERMISSIONS.AUDIT_READ), async (_req, res) => {
+  const logs = await prisma.activityLog.findMany({
+    include: {
+      user: { select: { id: true, name: true, identifier: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 100,
+  });
+  res.json({ logs });
+});
 
