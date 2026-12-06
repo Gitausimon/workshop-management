@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --port 5174",
     "dev:electron": "electron .",
-    "build": "tsc -b && vite build",
+    "build": "npm run build --workspace=@workshop/shared && npm run build --workspace=@workshop/api-client && tsc -b && vite build",
     "test": "vitest run",
     "package:win": "npm run build && electron-builder --win nsis"
   },

@@ -11,7 +11,7 @@
     "dev:backend": "npm run dev --workspace=@workshop/backend",
     "dev:desktop": "npm run dev --workspace=@workshop/desktop",
     "dev:mobile": "npm run dev --workspace=@workshop/mobile",
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build --workspace=@workshop/shared && npm run build --workspace=@workshop/api-client && npm run prisma:generate --workspace=@workshop/backend && npm run build --workspace=@workshop/backend && npm run build --workspace=@workshop/mobile && npm run build --workspace=@workshop/desktop",
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "test:e2e": "playwright test",
