@@ -16,4 +16,4 @@ COPY --from=build /app/apps/backend/dist ./apps/backend/dist
 COPY --from=build /app/apps/backend/prisma ./apps/backend/prisma
 COPY --from=build /app/packages ./packages
 EXPOSE 4000
-CMD ["node", "apps/backend/dist/index.js"]
+CMD ["sh", "-c", "npm run prisma:deploy --workspace=@workshop/backend && exec node apps/backend/dist/index.js"]

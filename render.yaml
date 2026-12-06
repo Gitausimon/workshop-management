@@ -30,4 +30,3 @@ services:
         sync: false
       - key: STORAGE_MODE
         value: s3
-    startCommand: npm run prisma:deploy --workspace=@workshop/backend && node apps/backend/dist/index.js
