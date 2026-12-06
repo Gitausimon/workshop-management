@@ -1,0 +1,8 @@
+{
+  "name": "workshop-management-desktop",
+  "compatibility_date": "2026-12-06",
+  "assets": {
+    "directory": "./apps/desktop/dist",
+    "not_found_handling": "single-page-application"
+  }
+}
