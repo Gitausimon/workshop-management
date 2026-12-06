@@ -21,11 +21,15 @@ export function setStoredToken(token: string | null) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-export const API_BASE_URL =
-  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL || '/api/v1';
+const configuredApiUrl = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL;
+const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+export const API_BASE_URL = configuredApiUrl ||
+  (isLocalHost ? '/api/v1' : 'https://gathoni-workshop-api.onrender.com/api/v1');
 
 export const SOCKET_BASE_URL =
-  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_SOCKET_URL || undefined;
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_SOCKET_URL ||
+  (isLocalHost ? undefined : 'https://gathoni-workshop-api.onrender.com');
 
 export const api = createApiClient({
   baseUrl: API_BASE_URL,
