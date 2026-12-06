@@ -28,4 +28,6 @@ services:
         sync: false
       - key: S3_SECRET_KEY
         sync: false
-    preDeployCommand: npm run prisma:deploy --workspace=@workshop/backend
+      - key: STORAGE_MODE
+        value: s3
+    startCommand: npm run prisma:deploy --workspace=@workshop/backend && node apps/backend/dist/index.js
