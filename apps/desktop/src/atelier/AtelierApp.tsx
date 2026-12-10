@@ -265,9 +265,16 @@ export function AtelierApp() {
     <div className="atelier-shell">
       {/* Material 3 Expressive Navigation Rail */}
       <aside className="atelier-rail">
-        <div className="rail-brand">
-          <div className="rail-brand-title">Styles by Gathoni</div>
-          <div className="rail-brand-tagline">True luxury is in the fit.</div>
+        <div className="rail-brand" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <img
+            src="./logo.svg"
+            alt="Styles by Gathoni"
+            style={{ width: 40, height: 40, borderRadius: 10, objectFit: 'contain', flexShrink: 0 }}
+          />
+          <div>
+            <div className="rail-brand-title">Styles by Gathoni</div>
+            <div className="rail-brand-tagline">True luxury is in the fit.</div>
+          </div>
         </div>
 
         <button type="button" className="rail-fab" onClick={openNewModal}>
