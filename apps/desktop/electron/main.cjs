@@ -1,9 +1,11 @@
 const path = require('node:path');
 const os = require('node:os');
 const { app, BrowserWindow, ipcMain } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const { LocalWorkshopStore } = require('./ipc/localStore.cjs');
 
 let store;
+let mainWindow;
 
 function createMainWindow() {
   const win = new BrowserWindow({
@@ -33,6 +35,8 @@ function createMainWindow() {
   } else {
     win.loadFile(path.join(__dirname, '../dist/index.html'));
   }
+
+  mainWindow = win;
 }
 
 app.whenReady().then(async () => {
@@ -115,7 +119,21 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
+  ipcMain.handle('desktop:install-update', () => {
+    autoUpdater.quitAndInstall();
+  });
+
   createMainWindow();
+
+  if (app.isPackaged) {
+    autoUpdater.on('update-available', (info) => {
+      mainWindow?.webContents.send('desktop:update-available', info?.version || 'new');
+    });
+    autoUpdater.on('update-downloaded', (info) => {
+      mainWindow?.webContents.send('desktop:update-downloaded', info?.version || 'new');
+    });
+    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+  }
 });
 
 app.on('window-all-closed', () => {

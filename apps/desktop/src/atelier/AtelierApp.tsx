@@ -58,6 +58,7 @@ export function AtelierApp() {
   const [cloudPassword, setCloudPassword] = useState('');
   const [cloudBusy, setCloudBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [updateState, setUpdateState] = useState<{ status: 'available' | 'downloaded'; version: string } | null>(null);
 
   function notify(text: string, isError = false) {
     setToast({ text, isError });
@@ -87,6 +88,14 @@ export function AtelierApp() {
     void restoreCloudSession().then((u) => {
       if (u) setCloudUser(u);
     });
+    const desktopApi = (window as unknown as {
+      workshopDesktop?: {
+        onUpdateAvailable?: (cb: (v: string) => void) => void;
+        onUpdateDownloaded?: (cb: (v: string) => void) => void;
+      };
+    }).workshopDesktop;
+    desktopApi?.onUpdateAvailable?.((version) => setUpdateState({ status: 'available', version }));
+    desktopApi?.onUpdateDownloaded?.((version) => setUpdateState({ status: 'downloaded', version }));
   }, []);
 
   async function handleCloudSignIn(e: React.FormEvent) {
@@ -381,6 +390,45 @@ export function AtelierApp() {
 
       {/* Main Workspace */}
       <main className="atelier-main">
+        {updateState && (
+          <div
+            className="no-print"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '10px 16px',
+              marginBottom: 14,
+              borderRadius: 12,
+              background: '#FFE4D1',
+              color: '#3D1800',
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            <span>
+              {updateState.status === 'downloaded'
+                ? `Update v${updateState.version} is ready to install.`
+                : `Downloading update v${updateState.version}…`}
+            </span>
+            {updateState.status === 'downloaded' && (
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => {
+                  const desktopApi = (window as unknown as {
+                    workshopDesktop?: { installUpdate?: () => void };
+                  }).workshopDesktop;
+                  desktopApi?.installUpdate?.();
+                }}
+              >
+                Restart &amp; Update
+              </button>
+            )}
+          </div>
+        )}
         <header className="page-header no-print">
           <div>
             <div className="page-eyebrow">{currentHeader.eyebrow}</div>

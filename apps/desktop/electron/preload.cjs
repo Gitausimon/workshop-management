@@ -22,4 +22,11 @@ contextBridge.exposeInMainWorld('workshopDesktop', {
   applyRemoteChanges: (payload) => ipcRenderer.invoke('desktop:apply-remote-changes', payload),
   retryOutboxOperation: (operationId) => ipcRenderer.invoke('desktop:retry-outbox-operation', operationId),
   markOperationsAttempted: (operationIds, errorMessage) => ipcRenderer.invoke('desktop:mark-operations-attempted', operationIds, errorMessage),
+  installUpdate: () => ipcRenderer.invoke('desktop:install-update'),
+  onUpdateAvailable: (cb) => {
+    ipcRenderer.on('desktop:update-available', (_event, version) => cb(version));
+  },
+  onUpdateDownloaded: (cb) => {
+    ipcRenderer.on('desktop:update-downloaded', (_event, version) => cb(version));
+  },
 });

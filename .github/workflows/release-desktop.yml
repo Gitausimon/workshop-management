@@ -1,0 +1,32 @@
+name: Release Desktop App
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build & publish Windows installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_API_URL: https://gathoni-workshop-api.onrender.com/api/v1
+          VITE_SOCKET_URL: https://gathoni-workshop-api.onrender.com
+        run: |
+          npm run build --workspace=@workshop/desktop
+          npx electron-builder --win nsis --publish always --projectDir apps/desktop
