@@ -27,6 +27,13 @@ import { ClientDossier } from './components/ClientDossier.js';
 import { PickupCalendarView } from './components/PickupCalendarView.js';
 import { PaymentsLedgerView } from './components/PaymentsLedgerView.js';
 import { BackupDataView } from './components/BackupDataView.js';
+import {
+  restoreCloudSession,
+  signInCloud,
+  signOutCloud,
+  syncRecordsToCloud,
+  type CloudUser,
+} from './atelierSync.js';
 
 type ClientFilter = 'all' | 'active' | 'ready' | 'deposit_pending' | 'picked_up';
 
@@ -44,6 +51,13 @@ export function AtelierApp() {
 
   const [lightbox, setLightbox] = useState<{ src: string; caption: string } | null>(null);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const [cloudUser, setCloudUser] = useState<CloudUser | null>(null);
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [cloudIdentifier, setCloudIdentifier] = useState('admin@stylesbygathoni.com');
+  const [cloudPassword, setCloudPassword] = useState('');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   function notify(text: string, isError = false) {
     setToast({ text, isError });
@@ -70,7 +84,52 @@ export function AtelierApp() {
 
   useEffect(() => {
     void refreshRecords();
+    void restoreCloudSession().then((u) => {
+      if (u) setCloudUser(u);
+    });
   }, []);
+
+  async function handleCloudSignIn(e: React.FormEvent) {
+    e.preventDefault();
+    setCloudBusy(true);
+    try {
+      const user = await signInCloud(cloudIdentifier, cloudPassword);
+      setCloudUser(user);
+      setCloudPassword('');
+      setCloudModalOpen(false);
+      notify(`Connected to Render as ${user.name}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Cloud sign-in failed', true);
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  function handleCloudSignOut() {
+    signOutCloud();
+    setCloudUser(null);
+    notify('Signed out of Render cloud');
+  }
+
+  async function handleSyncNow() {
+    if (!cloudUser) {
+      setCloudModalOpen(true);
+      return;
+    }
+    setSyncing(true);
+    try {
+      const res = await syncRecordsToCloud(records);
+      notify(
+        res.synced > 0
+          ? `Synced ${res.synced} client order(s) to Render`
+          : 'All client orders are already synced to Render'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Sync to Render failed', true);
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   async function handleSaveFromModal(record: AtelierRecord) {
     const saved = await saveRecord(record);
@@ -271,8 +330,45 @@ export function AtelierApp() {
         </nav>
 
         <div className="rail-footer">
-          <div style={{ fontWeight: 700, color: 'rgba(248, 249, 250, 0.85)' }}>Desktop Mode Active</div>
-          <div>Saved locally · Offline ready</div>
+          {cloudUser ? (
+            <>
+              <div style={{ fontWeight: 700, color: 'rgba(248, 249, 250, 0.92)' }}>
+                Cloud: {cloudUser.name}
+              </div>
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn-tonal"
+                  style={{ flex: 1, padding: '6px 8px', fontSize: 12 }}
+                  onClick={() => void handleSyncNow()}
+                  disabled={syncing}
+                >
+                  {syncing ? 'Syncing…' : 'Sync Now'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-outlined"
+                  style={{ padding: '6px 8px', fontSize: 12, color: '#fff', borderColor: 'rgba(255,255,255,0.25)' }}
+                  onClick={handleCloudSignOut}
+                >
+                  Sign Out
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontWeight: 700, color: 'rgba(248, 249, 250, 0.85)' }}>Local Mode</div>
+              <div>Saved locally · Offline ready</div>
+              <button
+                type="button"
+                className="btn-tonal"
+                style={{ width: '100%', marginTop: 8, padding: '6px 10px', fontSize: 12 }}
+                onClick={() => setCloudModalOpen(true)}
+              >
+                Connect to Render Cloud
+              </button>
+            </>
+          )}
         </div>
       </aside>
 
@@ -690,6 +786,66 @@ export function AtelierApp() {
                 <CloseIcon size={16} /> Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cloud Sign-In Modal */}
+      {cloudModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setCloudModalOpen(false)}
+        >
+          <div className="modal-card" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2 className="modal-title">Connect to Render Cloud</h2>
+                <p className="modal-subtitle">Sign in to sync client orders to your Render backend.</p>
+              </div>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setCloudModalOpen(false)}
+                aria-label="Close"
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCloudSignIn(e)} style={{ display: 'grid', gap: 12 }}>
+              <label style={{ display: 'grid', gap: 4 }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Email or Phone</span>
+                <input
+                  className="field-input"
+                  value={cloudIdentifier}
+                  onChange={(e) => setCloudIdentifier(e.target.value)}
+                  required
+                />
+              </label>
+              <label style={{ display: 'grid', gap: 4 }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Password</span>
+                <input
+                  className="field-input"
+                  type="password"
+                  value={cloudPassword}
+                  onChange={(e) => setCloudPassword(e.target.value)}
+                  required
+                />
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn-outlined"
+                  onClick={() => setCloudModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary" disabled={cloudBusy}>
+                  {cloudBusy ? 'Signing in…' : 'Sign In'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
