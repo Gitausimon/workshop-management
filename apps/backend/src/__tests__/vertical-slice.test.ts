@@ -176,8 +176,6 @@ describe('Section 15 Vertical Slice: Order-to-Delivery, RBAC Isolation & Offline
     const task = queueRes.body.tasks.find((t: { id: string }) => t.id === taskId);
     expect(task).toBeTruthy();
 
-    const updateRes = await request(app)
-      .patch(`/api/v1/tasks/${taskId}`)
       .set('Authorization', `Bearer ${tailorToken}`)
       .send({ status: 'COMPLETED', notes: 'Stitching and pressing finished' });
     expect(updateRes.status).toBe(200);
