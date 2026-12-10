@@ -11,6 +11,8 @@ import {
 import { compressInspoImage, createEmptyRecord, generateId, todayIsoDate } from '../storage.js';
 import { CloseIcon, PhotoIcon, PlusIcon, TrashIcon } from './Icons.js';
 
+const MAX_BOOKINGS_PER_DATE = 8;
+
 interface Props {
   initialRecord?: AtelierRecord | null;
   existingRecords: AtelierRecord[];
@@ -35,6 +37,11 @@ export function ClientOrderFormModal({ initialRecord, existingRecords, onSave, o
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const bookingsOnSelectedDate = draft.pickupDate
+    ? existingRecords.filter((r) => r.pickupDate === draft.pickupDate && r.id !== draft.id).length
+    : 0;
+  const isDateFull = bookingsOnSelectedDate >= MAX_BOOKINGS_PER_DATE;
 
   async function processFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -107,6 +114,12 @@ export function ClientOrderFormModal({ initialRecord, existingRecords, onSave, o
     }
     if (!draft.pickupDate) {
       setFormError('Please select the day she is picking up the clothes.');
+      return;
+    }
+    if (isDateFull) {
+      setFormError(
+        `This pickup date already has ${MAX_BOOKINGS_PER_DATE} bookings (maximum ${MAX_BOOKINGS_PER_DATE} per day). Please choose another date.`
+      );
       return;
     }
     if (!draft.clothType.trim()) {
@@ -222,6 +235,20 @@ export function ClientOrderFormModal({ initialRecord, existingRecords, onSave, o
                   onChange={(e) => setDraft((p) => ({ ...p, pickupDate: e.target.value }))}
                   required
                 />
+                {draft.pickupDate && (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      marginTop: 4,
+                      color: isDateFull ? '#B3261E' : 'var(--md-on-surface-variant)',
+                      fontWeight: isDateFull ? 600 : 400,
+                    }}
+                  >
+                    {isDateFull
+                      ? `Full (${bookingsOnSelectedDate}/${MAX_BOOKINGS_PER_DATE} booked — pick another date)`
+                      : `${bookingsOnSelectedDate}/${MAX_BOOKINGS_PER_DATE} booked on this date`}
+                  </span>
+                )}
               </div>
 
               <div className="field">
