@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('workshopDesktop', {
   retryOutboxOperation: (operationId) => ipcRenderer.invoke('desktop:retry-outbox-operation', operationId),
   markOperationsAttempted: (operationIds, errorMessage) => ipcRenderer.invoke('desktop:mark-operations-attempted', operationIds, errorMessage),
   installUpdate: () => ipcRenderer.invoke('desktop:install-update'),
+  checkForUpdates: () => ipcRenderer.invoke('desktop:check-for-updates'),
   onUpdateAvailable: (cb) => {
     ipcRenderer.on('desktop:update-available', (_event, version) => cb(version));
   },

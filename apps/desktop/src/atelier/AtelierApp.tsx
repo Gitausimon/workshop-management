@@ -270,6 +270,27 @@ export function AtelierApp() {
 
   const currentHeader = headerMeta[nav];
 
+  async function handleCheckForUpdates() {
+    const desktopApi = (window as unknown as {
+      workshopDesktop?: {
+        checkForUpdates?: () => Promise<{ status: string; version?: string | null; message?: string }>;
+      };
+    }).workshopDesktop;
+    if (!desktopApi?.checkForUpdates) {
+      notify('Update check is only available in the installed desktop app');
+      return;
+    }
+    notify('Checking for updates…');
+    const res = await desktopApi.checkForUpdates();
+    if (res.status === 'dev') {
+      notify('Running in dev mode — updates apply to packaged releases');
+    } else if (res.status === 'error') {
+      notify(res.message || 'Could not check for updates', true);
+    } else if (!updateState) {
+      notify('You are on the latest version');
+    }
+  }
+
   return (
     <div className="atelier-shell">
       {/* Material 3 Expressive Navigation Rail */}
@@ -385,6 +406,21 @@ export function AtelierApp() {
               </button>
             </>
           )}
+          <button
+            type="button"
+            className="btn-outlined"
+            style={{
+              width: '100%',
+              marginTop: 6,
+              padding: '5px 10px',
+              fontSize: 11,
+              color: 'rgba(248, 249, 250, 0.85)',
+              borderColor: 'rgba(255,255,255,0.2)',
+            }}
+            onClick={() => void handleCheckForUpdates()}
+          >
+            Check for Updates
+          </button>
         </div>
       </aside>
 
@@ -567,7 +603,28 @@ export function AtelierApp() {
                             : urg.state === 'TODAY' || urg.state === 'SOON'
                               ? 'chip-warning'
                               : 'chip-neutral';
-                        return (
+                        async function handleCheckForUpdates() {
+    const desktopApi = (window as unknown as {
+      workshopDesktop?: {
+        checkForUpdates?: () => Promise<{ status: string; version?: string | null; message?: string }>;
+      };
+    }).workshopDesktop;
+    if (!desktopApi?.checkForUpdates) {
+      notify('Update check is only available in the installed desktop app');
+      return;
+    }
+    notify('Checking for updates…');
+    const res = await desktopApi.checkForUpdates();
+    if (res.status === 'dev') {
+      notify('Running in dev mode — updates apply to packaged releases');
+    } else if (res.status === 'error') {
+      notify(res.message || 'Could not check for updates', true);
+    } else if (!updateState) {
+      notify('You are on the latest version');
+    }
+  }
+
+  return (
                           <button
                             type="button"
                             key={r.id}
@@ -625,7 +682,28 @@ export function AtelierApp() {
                     {records.slice(0, 6).map((r) => {
                       const counts = countFilledMeasurements(r);
                       const pay = computePaymentSummary(r);
-                      return (
+                      async function handleCheckForUpdates() {
+    const desktopApi = (window as unknown as {
+      workshopDesktop?: {
+        checkForUpdates?: () => Promise<{ status: string; version?: string | null; message?: string }>;
+      };
+    }).workshopDesktop;
+    if (!desktopApi?.checkForUpdates) {
+      notify('Update check is only available in the installed desktop app');
+      return;
+    }
+    notify('Checking for updates…');
+    const res = await desktopApi.checkForUpdates();
+    if (res.status === 'dev') {
+      notify('Running in dev mode — updates apply to packaged releases');
+    } else if (res.status === 'error') {
+      notify(res.message || 'Could not check for updates', true);
+    } else if (!updateState) {
+      notify('You are on the latest version');
+    }
+  }
+
+  return (
                         <button
                           type="button"
                           key={r.id}
@@ -722,7 +800,28 @@ export function AtelierApp() {
                       const urg = getPickupUrgency(r);
                       const pay = computePaymentSummary(r);
                       const isSelected = selectedRecord?.id === r.id;
-                      return (
+                      async function handleCheckForUpdates() {
+    const desktopApi = (window as unknown as {
+      workshopDesktop?: {
+        checkForUpdates?: () => Promise<{ status: string; version?: string | null; message?: string }>;
+      };
+    }).workshopDesktop;
+    if (!desktopApi?.checkForUpdates) {
+      notify('Update check is only available in the installed desktop app');
+      return;
+    }
+    notify('Checking for updates…');
+    const res = await desktopApi.checkForUpdates();
+    if (res.status === 'dev') {
+      notify('Running in dev mode — updates apply to packaged releases');
+    } else if (res.status === 'error') {
+      notify(res.message || 'Could not check for updates', true);
+    } else if (!updateState) {
+      notify('You are on the latest version');
+    }
+  }
+
+  return (
                         <button
                           type="button"
                           key={r.id}

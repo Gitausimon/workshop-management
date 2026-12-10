@@ -122,6 +122,17 @@ app.whenReady().then(async () => {
   ipcMain.handle('desktop:install-update', () => {
     autoUpdater.quitAndInstall();
   });
+  ipcMain.handle('desktop:check-for-updates', async () => {
+    if (!app.isPackaged) {
+      return { status: 'dev' };
+    }
+    try {
+      const result = await autoUpdater.checkForUpdates();
+      return { status: 'checked', version: result?.updateInfo?.version || null };
+    } catch (err) {
+      return { status: 'error', message: err instanceof Error ? err.message : 'Update check failed' };
+    }
+  });
 
   createMainWindow();
 
