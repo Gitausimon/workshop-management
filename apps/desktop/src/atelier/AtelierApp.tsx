@@ -408,18 +408,39 @@ export function AtelierApp() {
           )}
           <button
             type="button"
-            className="btn-outlined"
             style={{
               width: '100%',
-              marginTop: 6,
-              padding: '5px 10px',
-              fontSize: 11,
-              color: 'rgba(248, 249, 250, 0.85)',
-              borderColor: 'rgba(255,255,255,0.2)',
+              marginTop: 8,
+              padding: '8px 12px',
+              fontSize: 12,
+              fontWeight: 600,
+              letterSpacing: '0.01em',
+              color: '#F8F9FA',
+              background: 'rgba(255, 255, 255, 0.08)',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              borderRadius: 999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              cursor: 'pointer',
+              transition: 'background 150ms ease, border-color 150ms ease',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'rgba(255, 133, 51, 0.18)';
+              e.currentTarget.style.borderColor = 'rgba(255, 133, 51, 0.55)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
+              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.16)';
             }}
             onClick={() => void handleCheckForUpdates()}
           >
-            Check for Updates
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+            <span>Check for Updates</span>
           </button>
         </div>
       </aside>
